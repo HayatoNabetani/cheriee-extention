@@ -44,7 +44,10 @@ function jstParts(value: string | undefined): {
 
 function dateLabel(value: string | undefined): string {
   const p = jstParts(value);
-  return p ? `${p.month}/${p.day}(${p.weekday})` : '';
+  // 曜日は必ず2行目へ。OSごとのフォント幅による途中改行を防ぐ。
+  return p
+    ? `<span class="date-day">${p.month}/${p.day}</span><span class="date-weekday">(${esc(p.weekday)})</span>`
+    : '';
 }
 
 function timeLabel(value: string | undefined): string {
@@ -68,6 +71,22 @@ function notesOf(schedule: CherieeScheduleResponse): string {
     .join(' / ');
 }
 
+/** 予約表の犬名から丸括弧内の補足を除く。元の予約データは変更しない。 */
+function reservationDogName(name: string): string {
+  let depth = 0;
+  let result = '';
+  for (const char of name) {
+    if (char === '（' || char === '(') {
+      depth++;
+    } else if ((char === '）' || char === ')') && depth > 0) {
+      depth--;
+    } else if (depth === 0) {
+      result += char;
+    }
+  }
+  return result.trim();
+}
+
 export function renderReservationTable(
   month: string,
   entries: ReservationTableEntry[],
@@ -84,7 +103,12 @@ export function renderReservationTable(
         ),
     )
     .map(({ schedule, store, categoryId }) => {
-      const name = schedule.animal?.name ?? '';
+      const name = reservationDogName(schedule.animal?.name ?? '');
+      const breed = schedule.animal?.breed ?? '';
+      const owner = [
+        schedule.animal?.customer?.lastName,
+        schedule.animal?.customer?.firstName,
+      ].filter(Boolean).join(' ');
       const canceled = /CANCEL/i.test(schedule.status ?? '');
       const storeClass = categoryId === 54245 || store.includes('二子玉')
         ? 'store-futako'
@@ -93,16 +117,17 @@ export function renderReservationTable(
             store.includes('ドッグカレッジ')
           ? 'store-honten'
           : '';
-      // 送迎・備考は要望により一時的に空欄。戻す場合は次の行と入れ替える。
-      // const notes = notesOf(schedule);
-      const notes = '';
+      const notes = notesOf(schedule);
       return `<tr class="${canceled ? 'canceled' : ''}">
         <td class="name ${storeClass}">${esc(name)}${canceled ? '<span class="tag">キャンセル</span>' : ''}</td>
-        <td class="date">${esc(dateLabel(schedule.startedAt))}</td>
+        <td class="breed">${esc(breed)}</td>
+        <td class="owner">${esc(owner)}</td>
+        <td class="date">${dateLabel(schedule.startedAt)}</td>
         <td class="time">${esc(timeLabel(schedule.startedAt))}</td>
-        <td class="date">${esc(dateLabel(schedule.endedAt))}</td>
+        <td class="date">${dateLabel(schedule.endedAt)}</td>
         <td class="time">${esc(timeLabel(schedule.endedAt))}</td>
         <td class="notes">${esc(notes)}</td>
+        <td class="room"></td>
       </tr>`;
     })
     .join('');
@@ -110,29 +135,31 @@ export function renderReservationTable(
   return `<!doctype html>
 <html lang="ja"><head><meta charset="utf-8"><title>${year}年${monthNumber}月 ホテル予約表と送迎</title>
 <style>
-@page { size: A4 portrait; margin: 8mm; }
+@page { size: A4 portrait; margin: 10mm; }
 * { box-sizing: border-box; -webkit-print-color-adjust: exact; print-color-adjust: exact; }
-body { margin: 0; color: #111; font-family: "Yu Gothic", "Hiragino Kaku Gothic ProN", Meiryo, sans-serif; }
+html { margin: 0; padding: 0; }
+body { width: 190mm; margin: 0 auto; padding: 0; color: #111; font-family: Meiryo, "Hiragino Kaku Gothic ProN", "Yu Gothic", sans-serif; line-height: 1.4; }
 h1 { margin: 0 0 8px; text-align: center; font-size: 22px; }
 .meta { display: flex; align-items: center; justify-content: flex-end; gap: 10px; margin-bottom: 6px; font-size: 13px; }
 .legend { display: inline-block; padding: 2px 8px; border: 1px solid #aaa; border-radius: 3px; }
 .store-honten { background-color: #cfe2f3 !important; }
 .store-futako { background-color: #f4cccc !important; }
-table { width: 100%; border-collapse: collapse; table-layout: fixed; font-size: 14px; }
-th, td { border: 1px solid #333; padding: 6px 5px; vertical-align: middle; }
-th { background: #ece8f5; font-weight: 700; white-space: nowrap; }
-th:nth-child(1) { width: 23%; } th:nth-child(2) { width: 13%; }
-th:nth-child(3) { width: 11%; } th:nth-child(4) { width: 13%; }
-th:nth-child(5) { width: 11%; } th:nth-child(6) { width: 29%; }
-td.time { text-align: center; font-size: 16px; font-weight: 700; }
-td.date { font-weight: 700; }
+table { width: 190mm; border-collapse: collapse; table-layout: fixed; font-size: 10.5pt; }
+th, td { border: 0.25mm solid #333; padding: 1.5mm 0.7mm; vertical-align: middle; }
+th { background: #ece8f5; font-weight: 700; overflow-wrap: anywhere; }
+td.time { text-align: center; font-family: Arial, sans-serif; font-size: 12pt; font-weight: 700; white-space: nowrap; font-variant-numeric: tabular-nums; }
+td.date { text-align: center; font-weight: 700; }
+.date-day { display: block; font-family: Arial, sans-serif; font-size: 12pt; white-space: nowrap; }
+.date-weekday { display: block; white-space: nowrap; }
 td.name { font-weight: 600; } td.notes { white-space: pre-wrap; }
-tr { break-inside: avoid; } tr.canceled { color: #777; background: #f3f3f3; }
+td.name, td.breed, td.owner, td.notes { overflow-wrap: anywhere; }
+td.room { height: 16mm; }
+tr { break-inside: avoid; page-break-inside: avoid; } tr.canceled { color: #777; background: #f3f3f3; }
 .tag { display: inline-block; margin-left: 4px; padding: 1px 4px; border: 1px solid #999; border-radius: 3px; font-size: 10px; }
 thead { display: table-header-group; }
 </style></head><body>
 <h1>${year}年${monthNumber}月　ホテル予約表と送迎</h1>
 <div class="meta"><span class="legend store-honten">本店</span><span class="legend store-futako">二子玉</span><span>全${entries.length}件</span></div>
-<table><thead><tr><th>犬の名前</th><th>IN日</th><th>IN時間</th><th>OUT日</th><th>OUT時間</th><th>送迎・備考</th></tr></thead>
+<table><colgroup><col style="width:26mm"><col style="width:22mm"><col style="width:22mm"><col style="width:21mm"><col style="width:16mm"><col style="width:21mm"><col style="width:16mm"><col style="width:32mm"><col style="width:14mm"></colgroup><thead><tr><th>犬名</th><th>犬種</th><th>飼い主名</th><th>IN日</th><th>IN<br>時間</th><th>OUT日</th><th>OUT<br>時間</th><th>送迎・備考</th><th>部屋<br>番号</th></tr></thead>
 <tbody>${rows}</tbody></table></body></html>`;
 }
