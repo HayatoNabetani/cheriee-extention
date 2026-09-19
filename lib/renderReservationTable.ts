@@ -135,16 +135,16 @@ export function renderReservationTable(
   return `<!doctype html>
 <html lang="ja"><head><meta charset="utf-8"><title>${year}年${monthNumber}月 ホテル予約表と送迎</title>
 <style>
-@page { size: A4 portrait; margin: 10mm; }
+@page { size: A4 portrait; margin: 12mm; }
 * { box-sizing: border-box; -webkit-print-color-adjust: exact; print-color-adjust: exact; }
 html { margin: 0; padding: 0; }
-body { width: 190mm; margin: 0 auto; padding: 0; color: #111; font-family: Meiryo, "Hiragino Kaku Gothic ProN", "Yu Gothic", sans-serif; line-height: 1.4; }
+body { width: auto; max-width: 186mm; margin: 0; padding: 0; color: #111; font-family: Meiryo, "Hiragino Kaku Gothic ProN", "Yu Gothic", sans-serif; line-height: 1.4; }
 h1 { margin: 0 0 8px; text-align: center; font-size: 22px; }
 .meta { display: flex; align-items: center; justify-content: flex-end; gap: 10px; margin-bottom: 6px; font-size: 13px; }
 .legend { display: inline-block; padding: 2px 8px; border: 1px solid #aaa; border-radius: 3px; }
 .store-honten { background-color: #cfe2f3 !important; }
 .store-futako { background-color: #f4cccc !important; }
-table { width: 190mm; border-collapse: collapse; table-layout: fixed; font-size: 10.5pt; }
+table { width: 100%; border-collapse: collapse; table-layout: fixed; font-size: 10.5pt; }
 th, td { border: 0.25mm solid #333; padding: 1.5mm 0.7mm; vertical-align: middle; }
 th { background: #ece8f5; font-weight: 700; overflow-wrap: anywhere; }
 td.time { text-align: center; font-family: Arial, sans-serif; font-size: 12pt; font-weight: 700; white-space: nowrap; font-variant-numeric: tabular-nums; }
@@ -160,6 +160,6 @@ thead { display: table-header-group; }
 </style></head><body>
 <h1>${year}年${monthNumber}月　ホテル予約表と送迎</h1>
 <div class="meta"><span class="legend store-honten">本店</span><span class="legend store-futako">二子玉</span><span>全${entries.length}件</span></div>
-<table><colgroup><col style="width:26mm"><col style="width:22mm"><col style="width:22mm"><col style="width:21mm"><col style="width:16mm"><col style="width:21mm"><col style="width:16mm"><col style="width:32mm"><col style="width:14mm"></colgroup><thead><tr><th>犬名</th><th>犬種</th><th>飼い主名</th><th>IN日</th><th>IN<br>時間</th><th>OUT日</th><th>OUT<br>時間</th><th>送迎・備考</th><th>部屋<br>番号</th></tr></thead>
+<table><colgroup><col style="width:14%"><col style="width:12%"><col style="width:14%"><col style="width:9%"><col style="width:8.5%"><col style="width:9%"><col style="width:8.5%"><col style="width:17.5%"><col style="width:7.5%"></colgroup><thead><tr><th>犬名</th><th>犬種</th><th>飼い主名</th><th>IN日</th><th>IN<br>時間</th><th>OUT日</th><th>OUT<br>時間</th><th>送迎・備考</th><th>部屋<br>番号</th></tr></thead>
 <tbody>${rows}</tbody></table></body></html>`;
 }

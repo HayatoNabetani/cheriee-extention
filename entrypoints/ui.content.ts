@@ -183,10 +183,11 @@ export default defineContentScript({
       const iframe = document.createElement('iframe');
       Object.assign(iframe.style, {
         position: 'fixed',
-        right: '0',
-        bottom: '0',
-        width: '0',
-        height: '0',
+        // 幅0のフレームで印刷レイアウトを計算させない。画面外にA4サイズで配置する。
+        left: '-10000px',
+        top: '0',
+        width: '210mm',
+        height: '297mm',
         border: '0',
         visibility: 'hidden',
       } satisfies Partial<CSSStyleDeclaration>);
