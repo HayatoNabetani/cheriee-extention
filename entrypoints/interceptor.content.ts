@@ -8,6 +8,7 @@ import {
   type FetchDoneMessage,
   type CherieeScheduleResponse,
 } from '@/lib/types';
+import { countSchoolVisits, remainingSchoolTickets, validSchoolOptions, type SchoolRequest, type SchoolResult } from '@/lib/schoolAttendance';
 
 /**
  * MAINワールド。ページの fetch / XMLHttpRequest をラップし、
@@ -691,8 +692,86 @@ export default defineContentScript({
       );
     }
 
+    let schoolBusy = false;
+    async function gatherSchool(request: SchoolRequest): Promise<void> {
+      const respond = (result: Omit<SchoolResult, 'source' | 'type' | 'requestId'>) =>
+        window.postMessage({ source: KARTE_MESSAGE_SOURCE, type: 'school-result', requestId: request.requestId, ...result }, ORIGIN);
+      if (schoolBusy) { respond({ error: '別のスクール集計を実行中です。しばらく待って再度お試しください。' }); return; }
+      if (!validSchoolOptions(request.options)) { respond({ error: '集計期間が正しくありません。' }); return; }
+      const token = lastAuth;
+      const companyId = lastCompanyId;
+      if (!token || !companyId) { respond({ error: '認証情報がありません。予約一覧を再読み込みしてください。' }); return; }
+      schoolBusy = true;
+      const controller = new AbortController();
+      const timer = window.setTimeout(() => controller.abort(), 300_000);
+      try {
+        const headers = { Authorization: token, 'Accept-Language': 'ja', 'Content-Type': 'application/json' };
+        const base = `https://api.cheriee.jp/v2/companies/${companyId}/schedules`;
+        const ids = new Set<string>();
+        for (let page = 1; ; page++) {
+          if (page > 1000) throw new Error('取得件数が多すぎます。集計期間を短くしてください。');
+          const res = await origFetch(`${base}/search`, {
+            method: 'POST', headers, signal: controller.signal,
+            body: JSON.stringify({ sort: 'CREATED', tenantId: 'e1ac2ad2-9c78-4bf8-a2a0-6579878fd8e5', start: `${request.options.start}T00:00:00+09:00`, end: `${request.options.end}T23:59:59+09:00`, page, size: 500 }),
+          });
+          if (!res.ok) throw new Error('予約一覧の取得に失敗しました。再読み込み後にお試しください。');
+          const data: unknown = await res.json();
+          const arrays = Array.isArray(data) ? data : data && typeof data === 'object'
+            ? ['data', 'schedules', 'items', 'results', 'rows', 'list'].map(k => (data as Record<string, unknown>)[k]).find(Array.isArray) : undefined;
+          if (!Array.isArray(arrays)) throw new Error('予約一覧の形式を確認できませんでした。');
+          const pageIds = extractListIds(arrays);
+          if (arrays.length !== pageIds.length) throw new Error('予約IDを読み取れないため集計を中止しました。');
+          if (!pageIds.length) break;
+          const previous = ids.size;
+          pageIds.forEach(id => ids.add(id));
+          if (ids.size === previous) throw new Error('次ページを取得できませんでした。正確な集計のため処理を中止しました。');
+        }
+        const queue = [...ids];
+        const schedules: CherieeScheduleResponse[] = [];
+        await Promise.all(Array.from({ length: Math.min(5, queue.length) }, async () => {
+          for (;;) {
+            const id = queue.shift();
+            if (!id) return;
+            const res = await origFetch(`${base}/${id}`, { headers, signal: controller.signal });
+            if (!res.ok) throw new Error('予約詳細を取得できませんでした。集計結果は表示せず中止しました。');
+            const s = await res.json() as CherieeScheduleResponse;
+            if (!s || typeof s !== 'object' || !s.category) throw new Error('予約詳細の形式を確認できませんでした。');
+            schedules.push({ ...s, id: Number(id) });
+          }
+        }));
+        const report = countSchoolVisits(schedules, request.options);
+        if (report.unidentified) throw new Error(`${report.unidentified}件の予約で犬のIDが取得できず、正確な集計ができませんでした。`);
+        const balancesAt = Date.now();
+        const animals = report.rows.slice();
+        await Promise.all(Array.from({ length: Math.min(5, animals.length) }, async () => {
+          for (;;) {
+            const row = animals.shift();
+            if (!row) return;
+            const res = await origFetch(
+              `https://api.cheriee.jp/v2/companies/${companyId}/animals/${encodeURIComponent(row.animalId)}/contracts`,
+              { headers, signal: controller.signal },
+            );
+            if (!res.ok) throw new Error('チケット残高を取得できませんでした。再度集計をお試しください。');
+            row.remaining = remainingSchoolTickets(await res.json(), row.animalId, balancesAt);
+          }
+        }));
+        report.balanceAsOf = new Date(balancesAt).toISOString();
+        respond({ report });
+      } catch (error) {
+        respond({ error: controller.signal.aborted ? '取得がタイムアウトしました。期間を短くして再度お試しください。' : error instanceof Error ? error.message : '集計に失敗しました。' });
+      } finally {
+        controller.abort();
+        clearTimeout(timer);
+        schoolBusy = false;
+      }
+    }
+
     window.addEventListener('message', (event) => {
       if (event.source !== window || event.origin !== ORIGIN) return;
+      if (event.data?.source === KARTE_MESSAGE_SOURCE && event.data.type === 'school-request' && typeof event.data.requestId === 'string') {
+        void gatherSchool(event.data);
+        return;
+      }
       if (isFetchRequestMessage(event.data)) {
         void refetch(event.data.ids);
         return;

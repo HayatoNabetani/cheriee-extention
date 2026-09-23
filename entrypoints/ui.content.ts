@@ -15,6 +15,7 @@ import {
 import { mapResponseToKarte, type Karte } from '@/lib/mapResponseToKarte';
 import { renderKarte, renderKartes } from '@/lib/renderKarte';
 import { renderReservationTable } from '@/lib/renderReservationTable';
+import { openSchoolAttendanceDialog } from '@/lib/schoolAttendanceDialog';
 
 /**
  * ISOLATEDワールド。interceptor(MAIN) が横取りしたレスポンスを受信してキャッシュし、
@@ -1059,7 +1060,13 @@ export default defineContentScript({
       style(singleBtn, true);
       singleBtn.addEventListener('click', printSingle);
 
-      container.append(tableBtn, batchBtn, singleBtn);
+      const schoolBtn = document.createElement('button');
+      schoolBtn.id = `${PREFIX}-school`;
+      schoolBtn.type = 'button';
+      schoolBtn.textContent = 'スクール来店回数';
+      style(schoolBtn, false);
+      schoolBtn.addEventListener('click', () => openSchoolAttendanceDialog(printHtml));
+      container.append(schoolBtn, tableBtn, batchBtn, singleBtn);
       document.body.appendChild(container);
       updateButtons();
     }
@@ -1298,6 +1305,9 @@ export default defineContentScript({
                   ),
                 ]
               : [makeNativeButton('カルテ印刷', 'fa-print', printSingle)];
+        if (wantCtx === 'all' || wantCtx === 'all-date') {
+          elements.push(makeNativeButton('スクール来店回数', 'fa-print', () => openSchoolAttendanceDialog(printHtml)));
+        }
         elements.forEach((el) => {
           el.dataset.ctx = wantCtx;
           row.appendChild(el);
@@ -1317,6 +1327,7 @@ export default defineContentScript({
       const mode = pageMode();
       const batch = document.getElementById(`${PREFIX}-batch`);
       const table = document.getElementById(`${PREFIX}-reservation-table`);
+      const school = document.getElementById(`${PREFIX}-school`);
       const single = document.getElementById(`${PREFIX}-single`);
       if (batch) {
         const wantBatch = mode === 'search' || mode === 'calendar';
@@ -1324,6 +1335,9 @@ export default defineContentScript({
           wantBatch && injected !== 'all' && injected !== 'all-date'
             ? ''
             : 'none';
+      }
+      if (school) {
+        school.style.display = (mode === 'calendar' || mode === 'search') && injected !== 'all' && injected !== 'all-date' ? '' : 'none';
       }
       if (table) {
         table.style.display =
@@ -1338,6 +1352,7 @@ export default defineContentScript({
         const anyVisible =
           (batch && batch.style.display !== 'none') ||
           (table && table.style.display !== 'none') ||
+          (school && school.style.display !== 'none') ||
           (single && single.style.display !== 'none');
         fab.style.display = anyVisible ? 'flex' : 'none';
       }
@@ -1355,7 +1370,7 @@ export default defineContentScript({
     // 自分が挿入した要素（カウント表示・フローティング・ダイアログ）内の変化は無視。
     const ownSelector =
       `#${PREFIX}-fab, #${PREFIX}-dialog, #${PREFIX}-date-dialog, ` +
-      `#${PREFIX}-month-dialog, #${PREFIX}-progress, #${PREFIX}-counts`;
+      `#${PREFIX}-month-dialog, #${PREFIX}-school-dialog, #${PREFIX}-progress, #${PREFIX}-counts`;
 
     function isOwnMutation(record: MutationRecord): boolean {
       const t = record.target;

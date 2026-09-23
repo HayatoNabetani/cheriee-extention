@@ -20,6 +20,7 @@ export interface CherieeCustomer {
 }
 
 export interface CherieeAnimal {
+  id?: number | string;
   name?: string;
   nameKana?: string;
   type?: string; // 例 "DOGS"
