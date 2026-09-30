@@ -27,7 +27,7 @@ import { openSchoolAttendanceDialog } from '@/lib/schoolAttendanceDialog';
  *
  * 印刷は非表示 iframe 経由で行い、別ウィンドウを開かず印刷ダイアログのみ出す。
  *
- * 〔要確認①〕ボタン配置: 実DOM未確定のためフローティングを基本、ツールバーにも注入。
+ * ボタン配置: 画面上部のツールバーに注入。
  * 〔要確認⑤〕連絡先(PII)掲載: INCLUDE_CONTACT で切替（既定: 掲載）。
  * 〔要確認②〕スタッフ名: STAFF_NAMES に辞書を入れれば ID→名前を解決。空なら ID 表示。
  */
@@ -125,13 +125,11 @@ export default defineContentScript({
           pendingFetch.received.add(data.scheduleId);
           updateFetchProgress();
         }
-        updateButtons();
         return;
       }
       if (isScheduleListMessage(data)) {
         // 現在表示中の検索結果で置き換える（古い検索を引きずらない）＝印刷の対象
         listIds = data.ids.slice();
-        updateButtons();
         return;
       }
       if (isRangeCapturedMessage(data)) {
@@ -999,99 +997,6 @@ export default defineContentScript({
       updatePrintLabel();
     }
 
-    /* ───────── フローティングボタン群 ───────── */
-    function ensureButtons(): void {
-      if (document.getElementById(`${PREFIX}-fab`)) return;
-
-      const container = document.createElement('div');
-      container.id = `${PREFIX}-fab`;
-      Object.assign(container.style, {
-        position: 'fixed',
-        right: '20px',
-        bottom: '20px',
-        zIndex: '2147483646',
-        display: 'flex',
-        flexDirection: 'column',
-        gap: '8px',
-        alignItems: 'flex-end',
-      } satisfies Partial<CSSStyleDeclaration>);
-
-      const style = (b: HTMLButtonElement, primary: boolean) =>
-        Object.assign(b.style, {
-          padding: primary ? '10px 16px' : '8px 14px',
-          fontSize: primary ? '14px' : '13px',
-          fontWeight: '600',
-          color: primary ? '#fff' : '#2b7de9',
-          background: primary ? '#2b7de9' : '#fff',
-          border: primary ? 'none' : '1px solid #2b7de9',
-          borderRadius: '24px',
-          boxShadow: '0 2px 8px rgba(0,0,0,.25)',
-          cursor: 'pointer',
-        } satisfies Partial<CSSStyleDeclaration>);
-
-      const batchBtn = document.createElement('button');
-      batchBtn.id = `${PREFIX}-batch`;
-      batchBtn.type = 'button';
-      batchBtn.textContent = '🖨 ホテル予約印刷';
-      batchBtn.title = '一覧の全予約をまとめて印刷します（未取得分は自動取得）';
-      style(batchBtn, false);
-      batchBtn.addEventListener('click', () => {
-        if (pageMode() === 'calendar') openPrintDateDialog();
-        else startPrintAll();
-      });
-
-      const tableBtn = document.createElement('button');
-      tableBtn.id = `${PREFIX}-reservation-table`;
-      tableBtn.type = 'button';
-      tableBtn.textContent = '🗓 予約表印刷';
-      tableBtn.title = '月間のホテル予約表（IN・OUT・送迎・備考）を印刷します';
-      style(tableBtn, false);
-      Object.assign(tableBtn.style, {
-        color: '#6d28d9',
-        borderColor: '#6d28d9',
-      });
-      tableBtn.addEventListener('click', openReservationMonthDialog);
-
-      const singleBtn = document.createElement('button');
-      singleBtn.id = `${PREFIX}-single`;
-      singleBtn.type = 'button';
-      singleBtn.textContent = '🖨 カルテ印刷';
-      singleBtn.title = 'この予約をご予約カルテ形式で印刷します';
-      style(singleBtn, true);
-      singleBtn.addEventListener('click', printSingle);
-
-      const schoolBtn = document.createElement('button');
-      schoolBtn.id = `${PREFIX}-school`;
-      schoolBtn.type = 'button';
-      schoolBtn.textContent = 'スクール来店回数';
-      style(schoolBtn, false);
-      schoolBtn.addEventListener('click', () => openSchoolAttendanceDialog(printHtml));
-      container.append(schoolBtn, tableBtn, batchBtn, singleBtn);
-      document.body.appendChild(container);
-      updateButtons();
-    }
-
-    function updateButtons(): void {
-      const single = document.getElementById(
-        `${PREFIX}-single`,
-      ) as HTMLButtonElement | null;
-      if (single) {
-        const hasTarget = getTargetId() != null;
-        single.disabled = !hasTarget;
-        single.style.opacity = hasTarget ? '1' : '0.5';
-        single.style.cursor = hasTarget ? 'pointer' : 'not-allowed';
-      }
-      const batch = document.getElementById(
-        `${PREFIX}-batch`,
-      ) as HTMLButtonElement | null;
-      if (batch) {
-        // 全店舗・ペットホテルで印刷するため、検索結果の件数は出さない
-        batch.textContent =
-          pageMode() === 'calendar'
-            ? '🖨 ホテル予約印刷（日付指定）'
-            : '🖨 ホテル予約印刷';
-      }
-    }
 
     /* ───────── ツールバー注入（ネイティブ風） ─────────
      * cheriee のページ見出しツールバー（新規予約／ダウンロード／編集 等の行）に、
@@ -1260,7 +1165,7 @@ export default defineContentScript({
       });
     }
 
-    /** ツールバーへ注入したボタン種別（フローティング表示判断に使う）。null=未注入 */
+    /** ツールバーへ注入したボタン種別。null=未注入 */
     type ToolbarCtx = 'all' | 'all-date' | 'single' | null;
 
     function tryInjectToolbar(): ToolbarCtx {
@@ -1319,57 +1224,19 @@ export default defineContentScript({
       return (cur?.dataset.ctx as ToolbarCtx) ?? null;
     }
 
-    /**
-     * フローティングはフォールバック。ページ種別に合うボタンだけ、かつ
-     * ツールバーに出せなかった時のみ表示する（一括印刷は search/calendar）。
-     */
-    function syncFloating(injected: ToolbarCtx): void {
-      const mode = pageMode();
-      const batch = document.getElementById(`${PREFIX}-batch`);
-      const table = document.getElementById(`${PREFIX}-reservation-table`);
-      const school = document.getElementById(`${PREFIX}-school`);
-      const single = document.getElementById(`${PREFIX}-single`);
-      if (batch) {
-        const wantBatch = mode === 'search' || mode === 'calendar';
-        batch.style.display =
-          wantBatch && injected !== 'all' && injected !== 'all-date'
-            ? ''
-            : 'none';
-      }
-      if (school) {
-        school.style.display = (mode === 'calendar' || mode === 'search') && injected !== 'all' && injected !== 'all-date' ? '' : 'none';
-      }
-      if (table) {
-        table.style.display =
-          mode === 'calendar' && injected !== 'all-date' ? '' : 'none';
-      }
-      if (single) {
-        single.style.display =
-          mode === 'detail' && injected !== 'single' ? '' : 'none';
-      }
-      const fab = document.getElementById(`${PREFIX}-fab`);
-      if (fab) {
-        const anyVisible =
-          (batch && batch.style.display !== 'none') ||
-          (table && table.style.display !== 'none') ||
-          (school && school.style.display !== 'none') ||
-          (single && single.style.display !== 'none');
-        fab.style.display = anyVisible ? 'flex' : 'none';
-      }
-    }
 
     /* ───────── 起動 ─────────
      * SPA の再描画でボタンが消えても復活させ、詳細パネルが開いたらツールバー注入。
      *
-     * 注意: observer の中で DOM を書き換える（updateButtons の textContent 等）と、
+     * 注意: observer の中で DOM を書き換えると、
      * その変更自体が再び observer を発火させ無限ループ→ページが固まる。
      * これを防ぐため:
      *   1) 自分のUI内だけの変化は無視する（自己発火カット）
      *   2) rAF でデバウンスし、1フレーム1回に集約する
      */
-    // 自分が挿入した要素（カウント表示・フローティング・ダイアログ）内の変化は無視。
+    // 自分が挿入した要素（カウント表示・ダイアログ）内の変化は無視。
     const ownSelector =
-      `#${PREFIX}-fab, #${PREFIX}-dialog, #${PREFIX}-date-dialog, ` +
+      `#${PREFIX}-dialog, #${PREFIX}-date-dialog, ` +
       `#${PREFIX}-month-dialog, #${PREFIX}-school-dialog, #${PREFIX}-progress, #${PREFIX}-counts`;
 
     function isOwnMutation(record: MutationRecord): boolean {
@@ -1384,17 +1251,15 @@ export default defineContentScript({
       syncScheduled = true;
       requestAnimationFrame(() => {
         syncScheduled = false;
-        ensureButtons();
-        const injected = tryInjectToolbar();
-        updateButtons();
-        syncFloating(injected);
+        tryInjectToolbar();
         maybeRequestCounts(); // URL(期間)が変わっていれば件数を取り直す
         renderTodayCounts();
       });
     }
 
-    ensureButtons();
-    syncFloating(tryInjectToolbar());
+    // 更新前のスクリプトが作成した右下のボタンが残っていれば撤去する。
+    document.getElementById(`${PREFIX}-fab`)?.remove();
+    tryInjectToolbar();
 
     const observer = new MutationObserver((records) => {
       // すべて自分のUI内の変化なら無視（自己ループ防止）
