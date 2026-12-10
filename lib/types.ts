@@ -67,7 +67,7 @@ export interface CherieeScheduleResponse {
   createdAt?: string; // UTC
   updatedAt?: string; // UTC
   /** 担当スタッフID（名前は別途解決） */
-  staffId?: number;
+  staffId?: number | string;
   type?: string; // 例 "BASIC"
   route?: string; // 予約経路 例 "TEL"
   /** 来店済み等。キャンセル判定に使用。例 "COMPLETE" / "CANCELED" */
@@ -113,6 +113,30 @@ export function isScheduleCapturedMessage(
     typeof m.scheduleId === 'string' &&
     typeof m.data === 'object' &&
     m.data !== null
+  );
+}
+
+/** シェリーが読み込んだ会社別のスタッフ名（MAIN → ISOLATED）。 */
+export interface StaffNamesMessage {
+  source: typeof KARTE_MESSAGE_SOURCE;
+  type: 'staff-names';
+  companyId: string;
+  names: [id: string, name: string][];
+}
+
+export function isStaffNamesMessage(value: unknown): value is StaffNamesMessage {
+  if (typeof value !== 'object' || value === null) return false;
+  const m = value as Record<string, unknown>;
+  return (
+    m.source === KARTE_MESSAGE_SOURCE &&
+    m.type === 'staff-names' &&
+    typeof m.companyId === 'string' &&
+    Array.isArray(m.names) &&
+    m.names.every((entry) =>
+      Array.isArray(entry) &&
+      typeof entry[0] === 'string' &&
+      typeof entry[1] === 'string',
+    )
   );
 }
 

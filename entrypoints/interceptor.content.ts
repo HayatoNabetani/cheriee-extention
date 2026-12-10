@@ -5,6 +5,7 @@ import {
   isGatherPrintRequestMessage,
   type ScheduleCapturedMessage,
   type ScheduleListMessage,
+  type StaffNamesMessage,
   type FetchDoneMessage,
   type CherieeScheduleResponse,
 } from '@/lib/types';
@@ -36,6 +37,8 @@ export default defineContentScript({
     const LIST_RE = /\/v2\/companies\/([^/]+)\/schedules\/search(?:[/?#]|$)/;
     // カレンダー（月/週/日ビュー）。期間は start/end クエリで持つ。
     const CALENDAR_RE = /\/v2\/companies\/([^/]+)\/schedules\/calendar\//;
+    const RESOURCE_LIST_RE = /^https:\/\/api\.cheriee\.jp\/v2\/companies\/([^/?#]+)\/resources\/?(?:[?#]|$)/;
+    const staffNamesByCompany = new Map<string, StaffNamesMessage['names']>();
 
     // 再取得に使うため、直近に見た会社IDとトークンを保持（メモリのみ）。
     let lastCompanyId: string | undefined;
@@ -158,6 +161,41 @@ export default defineContentScript({
       window.postMessage(msg, ORIGIN);
     }
 
+    function postStaffNames(companyId: string, names: StaffNamesMessage['names']): void {
+      const message: StaffNamesMessage = {
+        source: KARTE_MESSAGE_SOURCE,
+        type: 'staff-names',
+        companyId,
+        names,
+      };
+      window.postMessage(message, ORIGIN);
+    }
+
+    function captureStaffNames(companyId: string, data: unknown): void {
+      if (!Array.isArray(data)) return;
+      const names: StaffNamesMessage['names'] = [];
+      for (const entry of data) {
+        if (typeof entry !== 'object' || entry === null) continue;
+        const { id, name, role } = entry as Record<string, unknown>;
+        // staffId はホテルの部屋も指すことがあるため、部屋名は受付者欄へ渡さない。
+        if (role === 'ROLE_ROOM' || typeof name !== 'string') continue;
+        const staffId = typeof id === 'number' || typeof id === 'string' ? String(id) : '';
+        const staffName = name.trim();
+        if (/^\d+$/.test(staffId) && staffName) names.push([staffId, staffName]);
+      }
+      staffNamesByCompany.set(companyId, names);
+      postStaffNames(companyId, names);
+    }
+
+    function resourceListCompany(
+      url: string | undefined,
+      method: string,
+    ): string | undefined {
+      return String(method).toUpperCase() === 'GET' && url
+        ? RESOURCE_LIST_RE.exec(url)?.[1]
+        : undefined;
+    }
+
     function detailMatch(url: string | undefined): {
       companyId: string;
       id: string;
@@ -201,8 +239,20 @@ export default defineContentScript({
       return ids;
     }
 
-    /** 横取りした生テキスト/JSONを詳細 / 一覧 / 店舗一覧 として処理 */
-    function handleBody(url: string | undefined, parse: () => unknown): void {
+    /** 横取りした生テキスト/JSONを詳細 / 一覧 / 店舗一覧 / スタッフ名として処理 */
+    function handleBody(
+      url: string | undefined,
+      parse: () => unknown,
+      resourceCompanyId?: string,
+    ): void {
+      if (resourceCompanyId) {
+        try {
+          captureStaffNames(resourceCompanyId, parse());
+        } catch {
+          /* リソース一覧が取得できなければ無視 */
+        }
+        return;
+      }
       // 店舗一覧（URLに tenant を含む）→ tenantId 収集
       if (url && /tenant/i.test(url) && !LIST_RE.test(url) && !SCHEDULE_RE.test(url)) {
         try {
@@ -279,8 +329,13 @@ export default defineContentScript({
       const promise = origFetch.apply(this, args);
 
       rememberCompanyFromUrl(url); // どのapi呼び出しからでも会社IDを拾う
+      const method = init?.method ?? (input instanceof Request ? input.method : 'GET');
+      const resourceCompanyId = resourceListCompany(url, method);
       const inspect =
-        !!detailMatch(url) || !!listMatch(url) || /tenant/i.test(url);
+        !!resourceCompanyId ||
+        !!detailMatch(url) ||
+        !!listMatch(url) ||
+        /tenant/i.test(url);
       if (listMatch(url) && typeof init?.body === 'string') {
         captureSearchBody(init.body); // 検索条件（日付等）を控える
       }
@@ -294,10 +349,11 @@ export default defineContentScript({
         rememberCreds(undefined, auth);
         promise
           .then((res) => {
+            if (resourceCompanyId && !res.ok) return;
             res
               .clone()
               .text()
-              .then((text) => handleBody(url, () => JSON.parse(text)))
+              .then((text) => handleBody(url, () => JSON.parse(text), resourceCompanyId))
               .catch(() => {
                 /* 本文読めず無視 */
               });
@@ -313,6 +369,7 @@ export default defineContentScript({
     interface PatchedXHR extends XMLHttpRequest {
       __cheriee_url?: string;
       __cheriee_auth?: string;
+      __cheriee_method?: string;
     }
 
     const proto = XMLHttpRequest.prototype;
@@ -327,6 +384,7 @@ export default defineContentScript({
       ...rest: unknown[]
     ) {
       this.__cheriee_url = typeof url === 'string' ? url : url.href;
+      this.__cheriee_method = method;
       rememberCompanyFromUrl(this.__cheriee_url); // 会社IDを拾う
       // @ts-expect-error 可変長を原関数へ素通し
       return origOpen.call(this, method, url, ...rest);
@@ -346,22 +404,31 @@ export default defineContentScript({
 
     proto.send = function (this: PatchedXHR, ...args: unknown[]) {
       const url = this.__cheriee_url;
+      const resourceCompanyId = resourceListCompany(url, this.__cheriee_method ?? '');
       if (listMatch(url) && typeof args[0] === 'string') {
         captureSearchBody(args[0]); // 検索条件（日付等）を控える
       }
       captureCalendar(url); // カレンダー表示中の期間を控える
       const inspect =
-        !!detailMatch(url) || !!listMatch(url) || (!!url && /tenant/i.test(url));
+        !!resourceCompanyId ||
+        !!detailMatch(url) ||
+        !!listMatch(url) ||
+        (!!url && /tenant/i.test(url));
       if (inspect) {
-        this.addEventListener('load', () => {
-          rememberCreds(undefined, this.__cheriee_auth);
-          const rt = this.responseType;
-          if (rt === '' || rt === 'text') {
-            handleBody(url, () => JSON.parse(this.responseText));
-          } else if (rt === 'json') {
-            handleBody(url, () => this.response);
-          }
-        });
+        this.addEventListener(
+          'load',
+          () => {
+            if (resourceCompanyId && (this.status < 200 || this.status >= 300)) return;
+            rememberCreds(undefined, this.__cheriee_auth);
+            const rt = this.responseType;
+            if (rt === '' || rt === 'text') {
+              handleBody(url, () => JSON.parse(this.responseText), resourceCompanyId);
+            } else if (rt === 'json') {
+              handleBody(url, () => this.response, resourceCompanyId);
+            }
+          },
+          { once: true },
+        );
       }
       // @ts-expect-error 可変長を原関数へ素通し
       return origSend.apply(this, args);
@@ -395,16 +462,16 @@ export default defineContentScript({
           const id = queue.shift();
           if (id === undefined) return;
           try {
-            const res = await origFetch(
-              `https://api.cheriee.jp/v2/companies/${companyId}/schedules/${id}`,
-              { headers: { Authorization: token, 'Accept-Language': 'ja' } },
-            );
+            const url = `https://api.cheriee.jp/v2/companies/${companyId}/schedules/${id}`;
+            const res = await origFetch(url, {
+              headers: { Authorization: token, 'Accept-Language': 'ja' },
+            });
             if (!res.ok) {
               errors++;
               continue;
             }
             const data = (await res.json()) as CherieeScheduleResponse;
-            emit(id, data, res.url, token);
+            emit(id, data, url, token);
           } catch {
             errors++;
           }
@@ -768,6 +835,12 @@ export default defineContentScript({
 
     window.addEventListener('message', (event) => {
       if (event.source !== window || event.origin !== ORIGIN) return;
+      if (event.data?.source === KARTE_MESSAGE_SOURCE && event.data.type === 'staff-names-request') {
+        for (const [companyId, names] of staffNamesByCompany) {
+          postStaffNames(companyId, names);
+        }
+        return;
+      }
       if (event.data?.source === KARTE_MESSAGE_SOURCE && event.data.type === 'school-request' && typeof event.data.requestId === 'string') {
         void gatherSchool(event.data);
         return;

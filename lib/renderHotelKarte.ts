@@ -121,9 +121,6 @@ export function renderHotelKarte(karte: Karte, name: string): string {
     ${field(days, 361, 129, 27, 22, 10, 'center')}
     ${field(karte.inTime, 140, 160, 99, 35, 15, 'center')}
     ${field(karte.outTime, 303, 160, 100, 35, 15, 'center')}
-    ${karte.paid === '済' ? mark('会計済', 102, 197.5, 18, 17) : ''}
-    ${karte.paid === '未' ? mark('会計未', 102, 216.5, 18, 17) : ''}
-    ${field(karte.amount, 211, 198, 193, 35, 13)}
     ${field(detailsInNotes ? '備考参照' : details, 166, 236, DETAILS_WIDTH, DETAILS_HEIGHT, 9)}
     ${karte.medicine === '有' ? mark('お薬有', 133, 320, 19, 18) : ''}
     ${karte.medicine === '無' ? mark('お薬無', 101, 320, 19, 18) : ''}

@@ -12,7 +12,7 @@ export interface Karte {
   categoryLabel: string;
   /** カテゴリID（category.id）。店舗判定のフォールバック用。無ければ null */
   categoryId: number | null;
-  /** 受付者（解決できなければ ID 文字列、無ければ空） */
+  /** 受付者の印字名（解決できなければ空） */
   staff: string;
   /** 受付日 YYYY/MM/DD (JST) */
   receivedDate: string;
@@ -225,8 +225,10 @@ function mapDetails(details: CherieeScheduleResponse['details']): string[] {
 }
 
 export interface MapOptions {
-  /** staffId → スタッフ名の解決辞書（要確認②）。無ければ ID を表示。 */
-  staffNames?: Record<number, string>;
+  /** staffId → 印字名の固定設定。取得したスタッフ名より優先する。 */
+  staffNames?: Readonly<Record<string, string>>;
+  /** 予約の staffId からシェリーのリソース一覧で特定した名前。 */
+  staffName?: string;
   /** 年齢算出の基準日（テスト用） */
   now?: Date;
 }
@@ -242,11 +244,10 @@ export function mapResponseToKarte(
   const animal = res.animal ?? {};
   const owner = animal.customer ?? {};
 
-  const staff = (() => {
-    if (res.staffId == null) return '';
-    const name = opts.staffNames?.[res.staffId];
-    return name ?? String(res.staffId);
-  })();
+  const fixedStaffName = res.staffId == null ? undefined : opts.staffNames?.[res.staffId];
+  const staff = typeof fixedStaffName === 'string' && fixedStaffName.trim()
+    ? fixedStaffName.trim()
+    : opts.staffName?.trim() ?? '';
 
   const contactName =
     [owner.lastName, owner.firstName].filter(Boolean).join(' ').trim() || '';

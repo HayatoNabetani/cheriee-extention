@@ -1,5 +1,6 @@
 import {
   isScheduleCapturedMessage,
+  isStaffNamesMessage,
   isScheduleListMessage,
   isTodayCountsMessage,
   isRangeCapturedMessage,
@@ -31,7 +32,7 @@ import { openSchoolAttendanceDialog } from '@/lib/schoolAttendanceDialog';
  *
  * ボタン配置: 画面上部のツールバーに注入。
  * 〔要確認⑤〕ホテル以外のカルテの連絡先掲載: INCLUDE_CONTACT で切替（既定: 掲載）。
- * 〔要確認②〕スタッフ名: STAFF_NAMES に辞書を入れれば ID→名前を解決。空なら ID 表示。
+ * 受付者の印字名: STAFF_NAMES で指定した名前をリソース一覧の名前より優先する。
  */
 export default defineContentScript({
   matches: ['https://cheriee.biz/*'],
@@ -40,7 +41,13 @@ export default defineContentScript({
   main() {
     const PREFIX = 'cheriee-karte';
     const INCLUDE_CONTACT = true; // §6 要確認⑤
-    const STAFF_NAMES: Record<number, string> = {}; // §5 要確認②
+    const STAFF_NAMES = import.meta.glob<{
+      companyId: string;
+      names: Record<string, string>;
+    }>('../staff-names.local.json', {
+      eager: true,
+      import: 'default',
+    })['../staff-names.local.json'];
     /** 店舗別件数の表示。不要との要望により停止中（true に戻せば復活）。 */
     const SHOW_COUNTS = false;
 
@@ -53,7 +60,21 @@ export default defineContentScript({
     let listIds: string[] = [];
     let latestId: string | null = null;
 
-    const mapOpts = { staffNames: STAFF_NAMES };
+    const staffNamesByCompany = new Map<string, Map<string, string>>();
+
+    function mapCapturedKarte(captured: ScheduleCapturedMessage): Karte {
+      const companyId = /^https:\/\/api\.cheriee\.jp\/v2\/companies\/([^/?#]+)\/schedules\/\d+(?:[/?#]|$)/.exec(
+        captured.url ?? '',
+      )?.[1];
+      const staffId = captured.data.staffId;
+      const staffName = companyId && staffId != null
+        ? staffNamesByCompany.get(companyId)?.get(String(staffId))
+        : undefined;
+      return mapResponseToKarte(captured.data, {
+        staffNames: STAFF_NAMES && companyId === STAFF_NAMES.companyId ? STAFF_NAMES.names : undefined,
+        staffName,
+      });
+    }
 
     /** 「全て印刷」で再取得中の状態。null=非実行。received=今回取り直して届いたID。 */
     let pendingFetch: {
@@ -120,6 +141,10 @@ export default defineContentScript({
       if (event.origin !== window.location.origin) return;
       const data = event.data;
 
+      if (isStaffNamesMessage(data)) {
+        staffNamesByCompany.set(data.companyId, new Map(data.names));
+        return;
+      }
       if (isScheduleCapturedMessage(data)) {
         cache.set(data.scheduleId, data); // 最新で上書き（変更が反映される）
         latestId = data.scheduleId;
@@ -170,6 +195,11 @@ export default defineContentScript({
         return;
       }
     });
+    // リソース一覧が先に読み込まれていた場合も、MAIN の保持分を受け取る。
+    window.postMessage(
+      { source: KARTE_MESSAGE_SOURCE, type: 'staff-names-request' },
+      window.location.origin,
+    );
 
     /* ───────── 印刷対象（単票）の決定 ─────────
      * URL に数値 scheduleId があり捕捉済みならそれを優先。それ以外は最新の捕捉。 */
@@ -255,7 +285,7 @@ export default defineContentScript({
         );
         return;
       }
-      const karte = mapResponseToKarte(captured.data, mapOpts);
+      const karte = mapCapturedKarte(captured);
       if (!confirmCanceled([karte])) return;
       printHtml(
         karte.category === 'ホテル'
@@ -269,7 +299,7 @@ export default defineContentScript({
       const kartes = ids
         .map((id) => cache.get(id))
         .filter((c): c is ScheduleCapturedMessage => c != null)
-        .map((c) => mapResponseToKarte(c.data, mapOpts));
+        .map(mapCapturedKarte);
       if (kartes.length === 0) return;
       if (!confirmCanceled(kartes)) return;
       printHtml(renderHotelPrint(kartes));
@@ -530,7 +560,7 @@ export default defineContentScript({
       // JST日付が指定日と一致する予約（＝指定日チェックイン）だけを残す。
       const hotelIds = targetIds.filter((id) => {
         const c = cache.get(id);
-        const karte = c ? mapResponseToKarte(c.data, mapOpts) : null;
+        const karte = c ? mapCapturedKarte(c) : null;
         return (
           !!c &&
           karte?.category === 'ホテル' &&
@@ -552,7 +582,7 @@ export default defineContentScript({
       if (output === 'reservation-table' && targetMonth) {
         const entries = hotelIds.map((id) => {
           const captured = cache.get(id)!;
-          const karte = mapResponseToKarte(captured.data, mapOpts);
+          const karte = mapCapturedKarte(captured);
           return {
             schedule: captured.data,
             store: storeLabelOf(karte),
@@ -690,7 +720,7 @@ export default defineContentScript({
       const entries = ids
         .map((id) => {
           const captured = cache.get(id)!;
-          const karte = mapResponseToKarte(captured.data, mapOpts);
+          const karte = mapCapturedKarte(captured);
           return { id, karte, store: storeLabelOf(karte) };
         })
         .sort(

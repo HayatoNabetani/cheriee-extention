@@ -2,5 +2,6 @@ node_modules
 .output
 .wxt
 stats.html
+staff-names.local.json
 *.zip
 .DS_Store

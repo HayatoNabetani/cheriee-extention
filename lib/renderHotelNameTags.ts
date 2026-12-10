@@ -64,6 +64,7 @@ export const HOTEL_NAME_TAG_STYLES = `
   .wide-hotel-name-tag {
     width: ${WIDE_HOTEL_NAME_TAG_SIZE.width}mm;
     height: ${WIDE_HOTEL_NAME_TAG_SIZE.height}mm;
+    grid-template-columns: minmax(0, 1fr);
     grid-template-rows: 28.55mm 24.87mm 1fr;
     font-family: "BIZ UDPゴシック", "Hiragino Kaku Gothic ProN", "Meiryo", sans-serif;
   }
@@ -79,9 +80,13 @@ export const HOTEL_NAME_TAG_STYLES = `
   .wide-name-tag-pet { font-size: min(33.84pt, calc(118mm / var(--characters))); }
   .wide-name-tag-breed { font-size: min(33.84pt, calc(50mm / var(--characters))); }
   .wide-name-tag-breed span { display: inline-block; min-width: 1.5em; }
-  .wide-hotel-name-tag .name-tag-dates,
-  .wide-hotel-name-tag .name-tag-times { font-size: 45.12pt; }
-  .wide-hotel-name-tag .name-tag-times { font-weight: 700; }
+  .wide-hotel-name-tag .name-tag-dates {
+    /* 数字と括弧は OS 共通の書体を優先し、両端に切り取り線までの余裕を取る。 */
+    font-family: Arial, "BIZ UDPゴシック", "Hiragino Kaku Gothic ProN", Meiryo, sans-serif;
+    font-size: 42pt;
+    padding-inline: 3mm;
+  }
+  .wide-hotel-name-tag .name-tag-times { font-size: 45.12pt; font-weight: 700; }
 `;
 
 function characterCount(value: string): number {
