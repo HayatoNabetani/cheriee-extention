@@ -1,7 +1,7 @@
 import type { Karte } from './mapResponseToKarte';
 
 /** HTMLエスケープ（描画値はすべて通す） */
-function esc(s: string): string {
+export function esc(s: string): string {
   return s
     .replace(/&/g, '&amp;')
     .replace(/</g, '&lt;')

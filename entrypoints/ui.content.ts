@@ -13,7 +13,9 @@ import {
   KARTE_MESSAGE_SOURCE,
 } from '@/lib/types';
 import { mapResponseToKarte, type Karte } from '@/lib/mapResponseToKarte';
-import { renderKarte, renderKartes } from '@/lib/renderKarte';
+import { renderKarte } from '@/lib/renderKarte';
+import { renderHotelPrint } from '@/lib/renderHotelPrint';
+import { openHotelPrintDateDialog } from '@/lib/hotelPrintDateDialog';
 import { renderReservationTable } from '@/lib/renderReservationTable';
 import { openSchoolAttendanceDialog } from '@/lib/schoolAttendanceDialog';
 
@@ -21,14 +23,14 @@ import { openSchoolAttendanceDialog } from '@/lib/schoolAttendanceDialog';
  * ISOLATEDワールド。interceptor(MAIN) が横取りしたレスポンスを受信してキャッシュし、
  * 予約に「🖨 印刷」「🖨 全て印刷」ボタンを出す。
  *
- * - 単票印刷: 現在開いている予約をカルテ印刷。
+ * - 単票印刷: 現在開いている予約を印刷。ホテルはカルテと名札2種を1枚にまとめる。
  * - 全て印刷: 一覧APIで把握した全予約を、未取得分は保存済みトークンで自動再取得して
  *   から、全件チェック済みの選択ダイアログ経由でまとめて印刷。
  *
  * 印刷は非表示 iframe 経由で行い、別ウィンドウを開かず印刷ダイアログのみ出す。
  *
  * ボタン配置: 画面上部のツールバーに注入。
- * 〔要確認⑤〕連絡先(PII)掲載: INCLUDE_CONTACT で切替（既定: 掲載）。
+ * 〔要確認⑤〕ホテル以外のカルテの連絡先掲載: INCLUDE_CONTACT で切替（既定: 掲載）。
  * 〔要確認②〕スタッフ名: STAFF_NAMES に辞書を入れれば ID→名前を解決。空なら ID 表示。
  */
 export default defineContentScript({
@@ -255,7 +257,11 @@ export default defineContentScript({
       }
       const karte = mapResponseToKarte(captured.data, mapOpts);
       if (!confirmCanceled([karte])) return;
-      printHtml(renderKarte(karte, { includeContact: INCLUDE_CONTACT }));
+      printHtml(
+        karte.category === 'ホテル'
+          ? renderHotelPrint([karte])
+          : renderKarte(karte, { includeContact: INCLUDE_CONTACT }),
+      );
     }
 
     /* ───────── 一括印刷 ───────── */
@@ -266,7 +272,7 @@ export default defineContentScript({
         .map((c) => mapResponseToKarte(c.data, mapOpts));
       if (kartes.length === 0) return;
       if (!confirmCanceled(kartes)) return;
-      printHtml(renderKartes(kartes, { includeContact: INCLUDE_CONTACT }));
+      printHtml(renderHotelPrint(kartes));
     }
 
     /* ───────── 「全て印刷」: 一覧の全予約を対象に ─────────
@@ -336,107 +342,8 @@ export default defineContentScript({
 
     /** カレンダー画面用の日付選択。初期値は本日(JST)。 */
     function openPrintDateDialog(): void {
-      document.getElementById(`${PREFIX}-date-dialog`)?.remove();
-
-      const overlay = document.createElement('div');
-      overlay.id = `${PREFIX}-date-dialog`;
-      Object.assign(overlay.style, {
-        position: 'fixed',
-        inset: '0',
-        background: 'rgba(0,0,0,.4)',
-        zIndex: '2147483647',
-        display: 'flex',
-        alignItems: 'center',
-        justifyContent: 'center',
-      } satisfies Partial<CSSStyleDeclaration>);
-
-      const form = document.createElement('form');
-      Object.assign(form.style, {
-        width: 'min(360px, 90vw)',
-        padding: '20px',
-        borderRadius: '10px',
-        background: '#fff',
-        boxShadow: '0 8px 30px rgba(0,0,0,.35)',
-        fontFamily: '"Hiragino Kaku Gothic ProN","Yu Gothic","Meiryo",sans-serif',
-        color: '#111',
-      } satisfies Partial<CSSStyleDeclaration>);
-
-      const title = document.createElement('div');
-      title.textContent = 'チェックイン日を選択';
-      Object.assign(title.style, { fontSize: '16px', fontWeight: '700' });
-
-      const note = document.createElement('div');
-      note.textContent = '選択した日にチェックインするホテル予約だけを印刷します。';
-      Object.assign(note.style, {
-        marginTop: '6px',
-        color: '#666',
-        fontSize: '12px',
-      });
-
-      const input = document.createElement('input');
-      input.type = 'date';
-      input.required = true;
-      input.value = jstDateOf(new Date().toISOString()) ?? '';
-      Object.assign(input.style, {
-        display: 'block',
-        width: '100%',
-        boxSizing: 'border-box',
-        marginTop: '16px',
-        padding: '9px 10px',
-        border: '1px solid #ccc',
-        borderRadius: '6px',
-        fontSize: '15px',
-      } satisfies Partial<CSSStyleDeclaration>);
-
-      const actions = document.createElement('div');
-      Object.assign(actions.style, {
-        display: 'flex',
-        justifyContent: 'flex-end',
-        gap: '8px',
-        marginTop: '18px',
-      } satisfies Partial<CSSStyleDeclaration>);
-
-      const cancel = document.createElement('button');
-      cancel.type = 'button';
-      cancel.textContent = 'キャンセル';
-      const submit = document.createElement('button');
-      submit.type = 'submit';
-      submit.textContent = '予約を表示';
-      for (const button of [cancel, submit]) {
-        Object.assign(button.style, {
-          padding: '8px 14px',
-          border: '1px solid #ccc',
-          borderRadius: '6px',
-          background: '#fff',
-          cursor: 'pointer',
-          fontSize: '13px',
-        } satisfies Partial<CSSStyleDeclaration>);
-      }
-      Object.assign(submit.style, {
-        borderColor: '#2b7de9',
-        background: '#2b7de9',
-        color: '#fff',
-        fontWeight: '600',
-      });
-
-      const close = () => overlay.remove();
-      cancel.addEventListener('click', close);
-      overlay.addEventListener('click', (event) => {
-        if (event.target === overlay) close();
-      });
-      form.addEventListener('submit', (event) => {
-        event.preventDefault();
-        if (!input.value) return;
-        const selectedDate = input.value;
-        close();
-        startPrintAll(selectedDate);
-      });
-
-      actions.append(cancel, submit);
-      form.append(title, note, input, actions);
-      overlay.appendChild(form);
-      document.body.appendChild(overlay);
-      input.focus();
+      const today = jstDateOf(new Date().toISOString());
+      if (today) openHotelPrintDateDialog(today, startPrintAll);
     }
 
     /** 月間の「ホテル予約表と送迎」を作る対象月選択。 */
@@ -811,6 +718,16 @@ export default defineContentScript({
         } satisfies Partial<CSSStyleDeclaration>);
         header.appendChild(sub);
       }
+      const printDescription = document.createElement('div');
+      printDescription.textContent =
+        '1件につき、カルテ・名札・横長名札とその縮小版をA4用紙1枚に印刷します。';
+      Object.assign(printDescription.style, {
+        fontSize: '12px',
+        fontWeight: '400',
+        color: '#666',
+        marginTop: '2px',
+      } satisfies Partial<CSSStyleDeclaration>);
+      header.appendChild(printDescription);
 
       // キャンセル系が含まれる場合は「除外している」旨の注意書きを出す
       const canceledCount = entries.filter((e) => e.karte.canceled).length;

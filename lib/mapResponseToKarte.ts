@@ -20,6 +20,8 @@ export interface Karte {
   code: string;
   /** ペット名 */
   animalName: string;
+  /** 飼い主の姓（ホテルの印刷書式に表示） */
+  ownerLastName: string;
   /** 犬種 */
   breed: string;
   /** ♂ / ♀ / '' */
@@ -28,6 +30,11 @@ export interface Karte {
   age: string;
   /** 期間表示（例 "06/08 10:30 〜 06/11 16:30"） */
   period: string;
+  /** チェックイン・アウト日（YYYY/MM/DD JST）と曜日（例 "月"） */
+  startDate: string;
+  endDate: string;
+  inWeekday: string;
+  outWeekday: string;
   /** 泊数・日数表示（例 "3泊4日"）。同日内は空 */
   stay: string;
   /** IN 時刻 HH:mm (JST) */
@@ -102,6 +109,16 @@ function formatJstDate(iso: string | undefined): string {
   const p = toJstParts(iso);
   if (!p) return '';
   return `${p.year}/${pad2(p.month)}/${pad2(p.day)}`;
+}
+
+const jstWeekday = new Intl.DateTimeFormat('ja-JP', {
+  timeZone: JST_TZ,
+  weekday: 'short',
+});
+
+function formatJstWeekday(iso: string | undefined): string {
+  const date = new Date(iso ?? '');
+  return Number.isNaN(date.getTime()) ? '' : jstWeekday.format(date);
 }
 
 /** JST 時刻 HH:mm */
@@ -253,6 +270,7 @@ export function mapResponseToKarte(
     receivedDate: formatJstDate(res.createdAt),
     code: res.code ?? '',
     animalName: animal.name ?? '',
+    ownerLastName: owner.lastName ?? '',
     breed: animal.breed ?? '',
     sexMark: mapSex(animal.sex),
     age: calcAge(animal.birthday, opts.now),
@@ -260,6 +278,10 @@ export function mapResponseToKarte(
       res.startedAt || res.endedAt
         ? `${formatJstShort(res.startedAt)} 〜 ${formatJstShort(res.endedAt)}`
         : '',
+    startDate: formatJstDate(res.startedAt),
+    endDate: formatJstDate(res.endedAt),
+    inWeekday: formatJstWeekday(res.startedAt),
+    outWeekday: formatJstWeekday(res.endedAt),
     stay: calcStay(res.startedAt, res.endedAt),
     inTime: formatJstTime(res.startedAt),
     outTime: formatJstTime(res.endedAt),
