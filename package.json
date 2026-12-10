@@ -2,7 +2,7 @@
   "name": "cheriee-karte-print",
   "description": "シェリー予約詳細を自店「ご予約カルテ」フォーマットで印刷するChrome拡張",
   "private": true,
-  "version": "0.5.0",
+  "version": "0.5.1",
   "type": "module",
   "scripts": {
     "dev": "wxt",

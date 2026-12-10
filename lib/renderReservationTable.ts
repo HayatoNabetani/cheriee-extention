@@ -1,3 +1,4 @@
+import { calcAge } from './mapResponseToKarte';
 import type { CherieeScheduleResponse } from './types';
 
 export interface ReservationTableEntry {
@@ -92,6 +93,7 @@ export function renderReservationTable(
   entries: ReservationTableEntry[],
 ): string {
   const [year, monthNumber] = month.split('-').map(Number);
+  const printedAt = new Date();
   const rows = entries
     .slice()
     .sort(
@@ -103,12 +105,12 @@ export function renderReservationTable(
         ),
     )
     .map(({ schedule, store, categoryId }) => {
-      const name = reservationDogName(schedule.animal?.name ?? '');
-      const breed = schedule.animal?.breed ?? '';
-      const owner = [
-        schedule.animal?.customer?.lastName,
-        schedule.animal?.customer?.firstName,
-      ].filter(Boolean).join(' ');
+      const animal = schedule.animal;
+      const name = reservationDogName(animal?.name ?? '');
+      const breed = animal?.breed ?? '';
+      const sex = animal?.sex === 'MALE' ? 'オス' : animal?.sex === 'FEMALE' ? 'メス' : '';
+      const age = calcAge(animal?.birthday, printedAt);
+      const owner = animal?.customer?.lastName ?? '';
       const canceled = /CANCEL/i.test(schedule.status ?? '');
       const storeClass = categoryId === 54245 || store.includes('二子玉')
         ? 'store-futako'
@@ -121,6 +123,8 @@ export function renderReservationTable(
       return `<tr class="${canceled ? 'canceled' : ''}">
         <td class="name ${storeClass}">${esc(name)}${canceled ? '<span class="tag">キャンセル</span>' : ''}</td>
         <td class="breed">${esc(breed)}</td>
+        <td class="sex">${esc(sex)}</td>
+        <td class="age">${esc(age)}</td>
         <td class="owner">${esc(owner)}</td>
         <td class="date">${dateLabel(schedule.startedAt)}</td>
         <td class="time">${esc(timeLabel(schedule.startedAt))}</td>
@@ -149,6 +153,7 @@ th, td { border: 0.25mm solid #333; padding: 1.5mm 0.7mm; vertical-align: middle
 th { background: #ece8f5; font-weight: 700; overflow-wrap: anywhere; }
 td.time { text-align: center; font-family: Arial, sans-serif; font-size: 12pt; font-weight: 700; white-space: nowrap; font-variant-numeric: tabular-nums; }
 td.date { text-align: center; font-weight: 700; }
+td.sex, td.age { text-align: center; white-space: nowrap; }
 .date-day { display: block; font-family: Arial, sans-serif; font-size: 12pt; white-space: nowrap; }
 .date-weekday { display: block; white-space: nowrap; }
 td.name { font-weight: 600; } td.notes { white-space: pre-wrap; }
@@ -160,6 +165,12 @@ thead { display: table-header-group; }
 </style></head><body>
 <h1>${year}年${monthNumber}月　ホテル予約表と送迎</h1>
 <div class="meta"><span class="legend store-honten">本店</span><span class="legend store-futako">二子玉</span><span>全${entries.length}件</span></div>
-<table><colgroup><col style="width:14%"><col style="width:12%"><col style="width:14%"><col style="width:9%"><col style="width:8.5%"><col style="width:9%"><col style="width:8.5%"><col style="width:17.5%"><col style="width:7.5%"></colgroup><thead><tr><th>犬名</th><th>犬種</th><th>飼い主名</th><th>IN日</th><th>IN<br>時間</th><th>OUT日</th><th>OUT<br>時間</th><th>送迎・備考</th><th>部屋<br>番号</th></tr></thead>
+<table>
+<colgroup>
+  <col style="width:12%"><col style="width:10%"><col style="width:5%"><col style="width:5.5%"><col style="width:9%">
+  <col style="width:8.5%"><col style="width:8.5%"><col style="width:8.5%"><col style="width:8.5%">
+  <col style="width:17.5%"><col style="width:7%">
+</colgroup>
+<thead><tr><th>犬名</th><th>犬種</th><th>性別</th><th>年齢</th><th>飼い主<br>（姓）</th><th>IN日</th><th>IN<br>時間</th><th>OUT日</th><th>OUT<br>時間</th><th>送迎・備考</th><th>部屋<br>番号</th></tr></thead>
 <tbody>${rows}</tbody></table></body></html>`;
 }
