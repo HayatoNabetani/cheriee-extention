@@ -24,7 +24,7 @@ export interface RenderOptions {
   includeContact?: boolean;
 }
 
-/** カルテ共通スタイル（印刷CSS込み）。1ドキュメントに1回だけ埋め込む。 */
+/** カルテのスタイル（印刷CSS込み）。 */
 const KARTE_STYLES = `
   @page { size: A4; margin: 10mm; }
   * { box-sizing: border-box; }
@@ -33,11 +33,7 @@ const KARTE_STYLES = `
     color: #111; margin: 0; padding: 0;
     -webkit-print-color-adjust: exact; print-color-adjust: exact;
   }
-  .karte {
-    width: 190mm; margin: 0 auto; padding: 4mm 0;
-    break-after: page; page-break-after: always;
-  }
-  .karte.last { break-after: auto; page-break-after: auto; }
+  .karte { width: 190mm; margin: 0 auto; padding: 4mm 0; }
   .karte-header {
     display: flex; align-items: baseline; justify-content: space-between;
     border-bottom: 2px solid #333; padding-bottom: 4px; margin-bottom: 6px;
@@ -76,15 +72,8 @@ const KARTE_STYLES = `
   }
 `;
 
-/**
- * カルテ1枚分の本文フラグメント（`<div class="karte">…</div>`）を生成する。
- * `last` を true にすると末尾の改ページを抑止する（最後の1枚用）。
- */
-export function renderKarteBody(
-  k: Karte,
-  opts: RenderOptions = {},
-  last = false,
-): string {
+/** カルテ1枚分の本文フラグメント（`<div class="karte">…</div>`）を生成する。 */
+function renderKarteBody(k: Karte, opts: RenderOptions): string {
   const includeContact = opts.includeContact ?? true;
 
   // S/SC/内容: details があれば列挙、無ければ手書き空欄
@@ -116,7 +105,7 @@ export function renderKarteBody(
     : '';
 
   return `
-  <div class="karte${last ? ' last' : ''}">
+  <div class="karte">
     <div class="karte-header">
       <h1>ご予約カルテ</h1>
       <div class="code">${k.code ? `予約番号 ${esc(k.code)}` : ''}</div>
@@ -245,8 +234,12 @@ export function renderKarteBody(
   </div>`;
 }
 
-/** 本文フラグメント群を完全なHTMLドキュメントに包む */
-function wrapDocument(title: string, bodies: string): string {
+/**
+ * カルテ1枚分の完全なHTMLドキュメント文字列を生成する。
+ * 非表示iframeへ document.write して `window.print()` する想定（依存ライブラリ無し）。
+ */
+export function renderKarte(k: Karte, opts: RenderOptions = {}): string {
+  const title = k.animalName ? `ご予約カルテ — ${k.animalName}` : 'ご予約カルテ';
   return `<!DOCTYPE html>
 <html lang="ja">
 <head>
@@ -255,29 +248,7 @@ function wrapDocument(title: string, bodies: string): string {
 <style>${KARTE_STYLES}</style>
 </head>
 <body>
-${bodies}
+${renderKarteBody(k, opts)}
 </body>
 </html>`;
-}
-
-/**
- * カルテ1枚分の完全なHTMLドキュメント文字列を生成する。
- * 非表示iframeへ document.write して `window.print()` する想定（依存ライブラリ無し）。
- */
-export function renderKarte(k: Karte, opts: RenderOptions = {}): string {
-  const title = k.animalName ? `ご予約カルテ — ${k.animalName}` : 'ご予約カルテ';
-  return wrapDocument(title, renderKarteBody(k, opts, true));
-}
-
-/**
- * 複数カルテを1ドキュメントにまとめる（一括印刷用）。
- * 各カルテ間で改ページし、最後の1枚は末尾改ページを抑止する。
- */
-export function renderKartes(kartes: Karte[], opts: RenderOptions = {}): string {
-  if (kartes.length === 0) return wrapDocument('ご予約カルテ', '');
-  const bodies = kartes
-    .map((k, i) => renderKarteBody(k, opts, i === kartes.length - 1))
-    .join('\n');
-  const title = `ご予約カルテ（${kartes.length}件）`;
-  return wrapDocument(title, bodies);
 }

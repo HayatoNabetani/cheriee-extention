@@ -1,7 +1,6 @@
 import {
   isScheduleCapturedMessage,
   isStaffNamesMessage,
-  isScheduleListMessage,
   isTodayCountsMessage,
   isRangeCapturedMessage,
   isPrintIdsMessage,
@@ -10,23 +9,27 @@ import {
   type FetchRequestMessage,
   type TodayCountsRequestMessage,
   type GatherPrintRequestMessage,
+  type PrintOutput,
   type CountGroup,
   KARTE_MESSAGE_SOURCE,
 } from '@/lib/types';
 import { mapResponseToKarte, type Karte } from '@/lib/mapResponseToKarte';
 import { renderKarte } from '@/lib/renderKarte';
 import { renderHotelPrint } from '@/lib/renderHotelPrint';
+import { hotelStoreOf } from '@/lib/hotelStores';
+import { jstDateOf, jstToday } from '@/lib/jstDate';
 import { openHotelPrintDateDialog } from '@/lib/hotelPrintDateDialog';
 import { renderReservationTable } from '@/lib/renderReservationTable';
 import { openSchoolAttendanceDialog } from '@/lib/schoolAttendanceDialog';
 
 /**
  * ISOLATEDワールド。interceptor(MAIN) が横取りしたレスポンスを受信してキャッシュし、
- * 予約に「🖨 印刷」「🖨 全て印刷」ボタンを出す。
+ * 予約画面のツールバーに印刷ボタンを出す。
  *
- * - 単票印刷: 現在開いている予約を印刷。ホテルはカルテと名札2種を1枚にまとめる。
- * - 全て印刷: 一覧APIで把握した全予約を、未取得分は保存済みトークンで自動再取得して
- *   から、全件チェック済みの選択ダイアログ経由でまとめて印刷。
+ * - カルテ印刷: 現在開いている予約を印刷。ホテルはカルテと名札2種を1枚にまとめる。
+ * - ホテル予約印刷: 全店舗・対象期間のホテル予約を保存済みトークンで取得し、
+ *   選択ダイアログ経由でまとめて印刷。
+ * - 予約表印刷: 対象月にチェックインするホテル予約を一覧表で印刷。
  *
  * 印刷は非表示 iframe 経由で行い、別ウィンドウを開かず印刷ダイアログのみ出す。
  *
@@ -40,6 +43,7 @@ export default defineContentScript({
   world: 'ISOLATED',
   main() {
     const PREFIX = 'cheriee-karte';
+    const FONT = '"Hiragino Kaku Gothic ProN","Yu Gothic","Meiryo",sans-serif';
     const INCLUDE_CONTACT = true; // §6 要確認⑤
     const STAFF_NAMES = import.meta.glob<{
       companyId: string;
@@ -56,8 +60,6 @@ export default defineContentScript({
 
     /** scheduleId → 捕捉メッセージ（詳細データ）。 */
     const cache = new Map<string, ScheduleCapturedMessage>();
-    /** 「全て印刷」の対象＝今表示している検索結果（単店舗）。 */
-    let listIds: string[] = [];
     let latestId: string | null = null;
 
     const staffNamesByCompany = new Map<string, Map<string, string>>();
@@ -83,22 +85,29 @@ export default defineContentScript({
       /** 指定時は、このJST日付にチェックインする予約だけを印刷対象にする。 */
       targetStartDate?: string;
       targetMonth?: string;
-      output: 'karte' | 'reservation-table';
+      output: PrintOutput;
     } | null = null;
-
-    /** カテゴリID → 店舗表示名（category.name が空だった場合のフォールバック） */
-    const CATEGORY_STORE_LABELS: Record<number, string> = {
-      43275: '本店ペットホテル',
-      54245: '二子玉ペットホテル',
-    };
 
     /** どの店舗のホテル予約か。category.name を優先し、無ければ category.id で判定 */
     function storeLabelOf(karte: Karte): string {
-      if (karte.categoryLabel) return karte.categoryLabel;
-      if (karte.categoryId != null) {
-        return CATEGORY_STORE_LABELS[karte.categoryId] ?? '';
-      }
-      return '';
+      return karte.categoryLabel || hotelStoreOf(karte.categoryId)?.label || '';
+    }
+
+    /** 画面全体を覆う半透明の背景（進捗表示・ダイアログ共通）。同じIDの既存分は置き換える。 */
+    function makeOverlay(id: string): HTMLDivElement {
+      document.getElementById(id)?.remove();
+      const overlay = document.createElement('div');
+      overlay.id = id;
+      Object.assign(overlay.style, {
+        position: 'fixed',
+        inset: '0',
+        background: 'rgba(0,0,0,.4)',
+        zIndex: '2147483647',
+        display: 'flex',
+        alignItems: 'center',
+        justifyContent: 'center',
+      } satisfies Partial<CSSStyleDeclaration>);
+      return overlay;
     }
 
     /** 店舗別件数グループ（本日／選択日）。null=未取得。 */
@@ -123,8 +132,7 @@ export default defineContentScript({
 
     /** 検索/カレンダーで URL(期間)が変わったら件数を取り直す */
     function maybeRequestCounts(): void {
-      const mode = pageMode();
-      if (mode !== 'search' && mode !== 'calendar') {
+      if (!isListPage()) {
         lastRangeKey = '';
         return;
       }
@@ -154,16 +162,9 @@ export default defineContentScript({
         }
         return;
       }
-      if (isScheduleListMessage(data)) {
-        // 現在表示中の検索結果で置き換える（古い検索を引きずらない）＝印刷の対象
-        listIds = data.ids.slice();
-        return;
-      }
       if (isRangeCapturedMessage(data)) {
         // 検索/カレンダーの表示期間が変わった → 店舗別件数を取り直す
-        if (pageMode() === 'search' || pageMode() === 'calendar') {
-          requestTodayCounts();
-        }
+        if (isListPage()) requestTodayCounts();
         return;
       }
       if (isTodayCountsMessage(data)) {
@@ -268,8 +269,7 @@ export default defineContentScript({
     function confirmCanceled(kartes: Karte[]): boolean {
       const canceled = kartes.filter((k) => k.canceled);
       if (canceled.length === 0) return true;
-      const names =
-        canceled.map((k) => k.animalName || '(名称不明)').join('、') || '';
+      const names = canceled.map((k) => k.animalName || '(名称不明)').join('、');
       return confirm(
         `キャンセル系ステータスの予約が ${canceled.length} 件含まれます（${names}）。\nそのまま印刷しますか？`,
       );
@@ -305,92 +305,64 @@ export default defineContentScript({
       printHtml(renderHotelPrint(kartes));
     }
 
-    /* ───────── 「全て印刷」: 一覧の全予約を対象に ─────────
-     * 一覧で把握した全ID＋開いた予約をまとめて対象とし、未取得分は MAIN に
-     * 再取得を依頼。揃ったら全件チェック済みの選択ダイアログを開く。 */
-    function allTargetIds(): string[] {
-      // 一覧を捕捉していればそれ（＝現在の検索結果）を対象に。
-      // まだ一覧が無ければ、開いた予約（キャッシュ）を対象にフォールバック。
-      return listIds.length > 0 ? listIds.slice() : Array.from(cache.keys());
-    }
-
-    /**
-     * 「全て印刷」: 現在の絞り込みに関係なく、表示中の期間で全店舗の予約を集め、
-     * カテゴリ＝ペットホテルのものだけを印刷する。
+    /* ───────── ホテル予約の一括印刷・予約表 ─────────
+     * 現在の絞り込みに関係なく、対象期間で全店舗の予約を集め、本店・二子玉の
+     * ペットホテルの予約だけを印刷する。
      * (1) MAIN に全店舗・期間のID収集を依頼 → (2) 詳細を取得 →
-     * (3) category がホテルのものに絞って選択ダイアログ。
-     */
+     * (3) ホテルの予約に絞って、選択ダイアログ（カルテ）または予約表を出す。 */
     let gathering = false;
 
-    function startPrintAll(targetDate?: string): void {
+    function startGather(
+      request: Pick<GatherPrintRequestMessage, 'output' | 'targetDate' | 'targetMonth'>,
+      subject: string,
+      scope: string,
+    ): void {
       if (pendingFetch || gathering) return;
       gathering = true;
       showFetchProgress();
-      setProgressText(
-        targetDate
-          ? `印刷対象を集計中…（全店舗・ペットホテル・${targetDate}チェックイン）`
-          : '印刷対象を集計中…（全店舗・ペットホテル）',
-      );
+      setProgressText(`${subject}を集計中…（${scope}）`);
       const req: GatherPrintRequestMessage = {
         source: KARTE_MESSAGE_SOURCE,
         type: 'gather-print-request',
-        output: 'karte',
-        ...(targetDate ? { targetDate } : {}),
+        ...request,
       };
       window.postMessage(req, window.location.origin);
       window.setTimeout(() => {
         if (gathering) {
           gathering = false;
           hideFetchProgress();
-          alert('印刷対象の集計がタイムアウトしました。もう一度お試しください。');
+          alert(`${subject}の集計がタイムアウトしました。もう一度お試しください。`);
         }
       }, 30_000);
+    }
+
+    /** targetDate 指定時はその日にチェックインする予約、無指定なら表示中の期間。 */
+    function startPrintAll(targetDate?: string): void {
+      startGather(
+        { output: 'karte', ...(targetDate ? { targetDate } : {}) },
+        '印刷対象',
+        targetDate
+          ? `全店舗・ペットホテル・${targetDate}チェックイン`
+          : '全店舗・ペットホテル',
+      );
     }
 
     function startReservationTable(targetMonth: string): void {
-      if (pendingFetch || gathering) return;
-      gathering = true;
-      showFetchProgress();
-      setProgressText(
-        `予約表を集計中…（全店舗・ペットホテル・${targetMonth}）`,
+      startGather(
+        { output: 'reservation-table', targetMonth },
+        '予約表',
+        `全店舗・ペットホテル・${targetMonth}`,
       );
-      const req: GatherPrintRequestMessage = {
-        source: KARTE_MESSAGE_SOURCE,
-        type: 'gather-print-request',
-        output: 'reservation-table',
-        targetMonth,
-      };
-      window.postMessage(req, window.location.origin);
-      window.setTimeout(() => {
-        if (gathering) {
-          gathering = false;
-          hideFetchProgress();
-          alert('予約表の集計がタイムアウトしました。もう一度お試しください。');
-        }
-      }, 30_000);
     }
 
     /** カレンダー画面用の日付選択。初期値は本日(JST)。 */
     function openPrintDateDialog(): void {
-      const today = jstDateOf(new Date().toISOString());
-      if (today) openHotelPrintDateDialog(today, startPrintAll);
+      openHotelPrintDateDialog(jstToday(), startPrintAll);
     }
 
     /** 月間の「ホテル予約表と送迎」を作る対象月選択。 */
     function openReservationMonthDialog(): void {
-      document.getElementById(`${PREFIX}-month-dialog`)?.remove();
-
-      const overlay = document.createElement('div');
-      overlay.id = `${PREFIX}-month-dialog`;
-      Object.assign(overlay.style, {
-        position: 'fixed',
-        inset: '0',
-        background: 'rgba(0,0,0,.4)',
-        zIndex: '2147483647',
-        display: 'flex',
-        alignItems: 'center',
-        justifyContent: 'center',
-      } satisfies Partial<CSSStyleDeclaration>);
+      const overlay = makeOverlay(`${PREFIX}-month-dialog`);
 
       const form = document.createElement('form');
       Object.assign(form.style, {
@@ -399,7 +371,7 @@ export default defineContentScript({
         borderRadius: '10px',
         background: '#fff',
         boxShadow: '0 8px 30px rgba(0,0,0,.35)',
-        fontFamily: '"Hiragino Kaku Gothic ProN","Yu Gothic","Meiryo",sans-serif',
+        fontFamily: FONT,
         color: '#111',
       } satisfies Partial<CSSStyleDeclaration>);
 
@@ -418,7 +390,7 @@ export default defineContentScript({
       const input = document.createElement('input');
       input.type = 'month';
       input.required = true;
-      input.value = (jstDateOf(new Date().toISOString()) ?? '').slice(0, 7);
+      input.value = jstToday().slice(0, 7);
       Object.assign(input.style, {
         display: 'block',
         width: '100%',
@@ -468,9 +440,8 @@ export default defineContentScript({
       form.addEventListener('submit', (event) => {
         event.preventDefault();
         if (!input.value) return;
-        const selectedMonth = input.value;
         close();
-        startReservationTable(selectedMonth);
+        startReservationTable(input.value);
       });
 
       actions.append(cancel, submit);
@@ -486,27 +457,21 @@ export default defineContentScript({
       reason?: 'no-token' | 'no-range',
       targetStartDate?: string,
       targetMonth?: string,
-      output: 'karte' | 'reservation-table' = 'karte',
+      output: PrintOutput = 'karte',
     ): void {
       if (!gathering) return;
       gathering = false;
-      if (reason === 'no-token') {
+      const problem =
+        reason === 'no-token'
+          ? '認証情報を取得できませんでした。\n一覧を再読み込みしてから、もう一度お試しください。'
+          : reason === 'no-range'
+            ? '対象期間を取得できませんでした。\n予約の検索（その日など）を表示してから「ホテル予約印刷」を押してください。'
+            : ids.length === 0
+              ? '対象期間の予約が見つかりませんでした。'
+              : null;
+      if (problem) {
         hideFetchProgress();
-        alert(
-          '認証情報を取得できませんでした。\n一覧を再読み込みしてから、もう一度お試しください。',
-        );
-        return;
-      }
-      if (reason === 'no-range') {
-        hideFetchProgress();
-        alert(
-          '対象期間を取得できませんでした。\n予約の検索（その日など）を表示してから「ホテル予約印刷」を押してください。',
-        );
-        return;
-      }
-      if (ids.length === 0) {
-        hideFetchProgress();
-        alert('対象期間の予約が見つかりませんでした。');
+        alert(problem);
         return;
       }
       pendingFetch = {
@@ -533,11 +498,8 @@ export default defineContentScript({
 
     function finishPrintAll(errors: number, reason?: 'no-token'): void {
       if (!pendingFetch) return;
-      const targetIds = pendingFetch.wanted.slice();
-      const targetStartDate = pendingFetch.targetStartDate;
-      const targetMonth = pendingFetch.targetMonth;
-      const output = pendingFetch.output;
-      const got = pendingFetch.received.size;
+      const { wanted, received, targetStartDate, targetMonth, output } = pendingFetch;
+      const got = received.size;
       pendingFetch = null;
       hideFetchProgress();
       if (reason === 'no-token') {
@@ -555,76 +517,43 @@ export default defineContentScript({
       if (errors > 0) {
         console.warn(`[cheriee-karte] 再取得に ${errors} 件失敗しました`);
       }
-      // カテゴリ＝ペットホテル（マッピングで「ホテル」）のものだけに絞る。
+      // 本店・二子玉のペットホテル（カテゴリID）の予約だけに絞る。予約表はキャンセルを除く。
       // 日付指定時は、検索APIが「その日に滞在中」の予約も返すため、startedAt の
       // JST日付が指定日と一致する予約（＝指定日チェックイン）だけを残す。
-      const hotelIds = targetIds.filter((id) => {
-        const c = cache.get(id);
-        const karte = c ? mapCapturedKarte(c) : null;
-        return (
-          !!c &&
-          karte?.category === 'ホテル' &&
+      const hotels = wanted.flatMap((id) => {
+        const captured = cache.get(id);
+        if (!captured) return [];
+        const karte = mapCapturedKarte(captured);
+        const startDate = jstDateOf(captured.data.startedAt);
+        const wantedHotel =
+          !!hotelStoreOf(karte.categoryId) &&
           (output !== 'reservation-table' || !karte.canceled) &&
-          (!targetStartDate || jstDateOf(c.data.startedAt) === targetStartDate) &&
-          (!targetMonth || jstDateOf(c.data.startedAt)?.startsWith(targetMonth))
-        );
+          (!targetStartDate || startDate === targetStartDate) &&
+          (!targetMonth || !!startDate?.startsWith(targetMonth));
+        return wantedHotel ? [{ id, schedule: captured.data }] : [];
       });
-      if (hotelIds.length === 0) {
+      if (hotels.length === 0) {
         alert(
           targetStartDate
             ? '指定日にチェックインするペットホテル予約が見つかりませんでした。'
             : targetMonth
               ? '対象月にチェックインするペットホテル予約が見つかりませんでした。'
-            : '対象期間にペットホテルの予約が見つかりませんでした。',
+              : '対象期間にペットホテルの予約が見つかりませんでした。',
         );
         return;
       }
       if (output === 'reservation-table' && targetMonth) {
-        const entries = hotelIds.map((id) => {
-          const captured = cache.get(id)!;
-          const karte = mapCapturedKarte(captured);
-          return {
-            schedule: captured.data,
-            store: storeLabelOf(karte),
-            categoryId: karte.categoryId,
-          };
-        });
-        printHtml(renderReservationTable(targetMonth, entries));
+        printHtml(
+          renderReservationTable(targetMonth, hotels.map((h) => h.schedule)),
+        );
         return;
       }
-      openBatchDialog(hotelIds);
-    }
-
-    /** ISO日時をJSTの YYYY-MM-DD に変換する。 */
-    function jstDateOf(value: string | undefined): string | null {
-      if (!value) return null;
-      const date = new Date(value);
-      if (Number.isNaN(date.getTime())) return null;
-      const parts = new Intl.DateTimeFormat('en-CA', {
-        timeZone: 'Asia/Tokyo',
-        year: 'numeric',
-        month: '2-digit',
-        day: '2-digit',
-      }).formatToParts(date);
-      const get = (type: string) =>
-        parts.find((part) => part.type === type)?.value ?? '';
-      return `${get('year')}-${get('month')}-${get('day')}`;
+      openBatchDialog(hotels.map((h) => h.id));
     }
 
     /* 取得中の進捗オーバーレイ */
     function showFetchProgress(): void {
-      document.getElementById(`${PREFIX}-progress`)?.remove();
-      const overlay = document.createElement('div');
-      overlay.id = `${PREFIX}-progress`;
-      Object.assign(overlay.style, {
-        position: 'fixed',
-        inset: '0',
-        background: 'rgba(0,0,0,.4)',
-        zIndex: '2147483647',
-        display: 'flex',
-        alignItems: 'center',
-        justifyContent: 'center',
-      } satisfies Partial<CSSStyleDeclaration>);
+      const overlay = makeOverlay(`${PREFIX}-progress`);
       const box = document.createElement('div');
       box.id = `${PREFIX}-progress-box`;
       Object.assign(box.style, {
@@ -632,8 +561,7 @@ export default defineContentScript({
         padding: '20px 28px',
         borderRadius: '10px',
         boxShadow: '0 8px 30px rgba(0,0,0,.35)',
-        fontFamily:
-          '"Hiragino Kaku Gothic ProN","Yu Gothic","Meiryo",sans-serif',
+        fontFamily: FONT,
         fontSize: '14px',
         color: '#111',
       } satisfies Partial<CSSStyleDeclaration>);
@@ -661,7 +589,7 @@ export default defineContentScript({
     /* ───────── 一括印刷の選択ダイアログ ─────────
      * 対象は「今回の検索結果」(targetIds)に限定する。cache 全体ではないので、
      * 検索を切り替えても前回ぶんが混ざらない。 */
-    function openBatchDialog(targetIds: string[] = allTargetIds()): void {
+    function openBatchDialog(targetIds: string[]): void {
       // 今回の対象のうち、データが取得できているものだけ表示
       const ids = targetIds.filter((id) => cache.has(id));
       if (ids.length === 0) {
@@ -670,20 +598,7 @@ export default defineContentScript({
         );
         return;
       }
-      // 既存ダイアログがあれば閉じる
-      document.getElementById(`${PREFIX}-dialog`)?.remove();
-
-      const overlay = document.createElement('div');
-      overlay.id = `${PREFIX}-dialog`;
-      Object.assign(overlay.style, {
-        position: 'fixed',
-        inset: '0',
-        background: 'rgba(0,0,0,.4)',
-        zIndex: '2147483647',
-        display: 'flex',
-        alignItems: 'center',
-        justifyContent: 'center',
-      } satisfies Partial<CSSStyleDeclaration>);
+      const overlay = makeOverlay(`${PREFIX}-dialog`);
 
       const panel = document.createElement('div');
       Object.assign(panel.style, {
@@ -694,8 +609,7 @@ export default defineContentScript({
         boxShadow: '0 8px 30px rgba(0,0,0,.35)',
         display: 'flex',
         flexDirection: 'column',
-        fontFamily:
-          '"Hiragino Kaku Gothic ProN","Yu Gothic","Meiryo",sans-serif',
+        fontFamily: FONT,
         color: '#111',
       } satisfies Partial<CSSStyleDeclaration>);
 
@@ -729,6 +643,18 @@ export default defineContentScript({
             (a.karte.period || '').localeCompare(b.karte.period || ''),
         );
 
+      const addHeaderNote = (text: string): void => {
+        const note = document.createElement('div');
+        note.textContent = text;
+        Object.assign(note.style, {
+          fontSize: '12px',
+          fontWeight: '400',
+          color: '#666',
+          marginTop: '2px',
+        } satisfies Partial<CSSStyleDeclaration>);
+        header.appendChild(note);
+      };
+
       // 見出しに店舗別の内訳を出す（例「本店ペットホテル 5件・二子玉ペットホテル 3件」）
       const storeCounts = new Map<string, number>();
       for (const e of entries) {
@@ -738,26 +664,11 @@ export default defineContentScript({
         const breakdown = [...storeCounts.entries()]
           .map(([name, n]) => `${name} ${n}件`)
           .join('・');
-        const sub = document.createElement('div');
-        sub.textContent = breakdown;
-        Object.assign(sub.style, {
-          fontSize: '12px',
-          fontWeight: '400',
-          color: '#666',
-          marginTop: '2px',
-        } satisfies Partial<CSSStyleDeclaration>);
-        header.appendChild(sub);
+        addHeaderNote(breakdown);
       }
-      const printDescription = document.createElement('div');
-      printDescription.textContent =
-        '1件につき、カルテ・名札・横長名札とその縮小版をA4用紙1枚に印刷します。';
-      Object.assign(printDescription.style, {
-        fontSize: '12px',
-        fontWeight: '400',
-        color: '#666',
-        marginTop: '2px',
-      } satisfies Partial<CSSStyleDeclaration>);
-      header.appendChild(printDescription);
+      addHeaderNote(
+        '1件につき、カルテ・名札・横長名札とその縮小版をA4用紙1枚に印刷します。',
+      );
 
       // キャンセル系が含まれる場合は「除外している」旨の注意書きを出す
       const canceledCount = entries.filter((e) => e.karte.canceled).length;
@@ -776,12 +687,14 @@ export default defineContentScript({
         } satisfies Partial<CSSStyleDeclaration>);
       }
 
-      /** 店舗バッジの色（本店=濃紫 / 二子玉=薄紫 / 不明=グレー） */
+      /** 店舗の色（本店=濃紫 / 二子玉=薄紫 / 不明=グレー）。バッジと選択ボタンで共通。 */
+      const HONTEN_COLOR = 'rgb(220, 74, 240)';
+      const FUTAKO_COLOR = 'rgb(239, 141, 252)';
       const storeBadgeColor = (store: string): string =>
         store.includes('二子玉')
-          ? 'rgb(239, 141, 252)'
+          ? FUTAKO_COLOR
           : store.includes('本店')
-            ? 'rgb(220, 74, 240)'
+            ? HONTEN_COLOR
             : '#6b7280';
 
       for (const { id, karte, store } of entries) {
@@ -872,18 +785,17 @@ export default defineContentScript({
       const selectHonten = mkBtn('本店だけ選択');
       const selectFutako = mkBtn('二子玉だけ選択');
       // 店舗バッジと同じ色で塗って対応が分かるようにする
-      Object.assign(selectHonten.style, {
-        background: 'rgb(220, 74, 240)',
-        borderColor: 'rgb(220, 74, 240)',
-        color: '#fff',
-        fontWeight: '600',
-      } satisfies Partial<CSSStyleDeclaration>);
-      Object.assign(selectFutako.style, {
-        background: 'rgb(239, 141, 252)',
-        borderColor: 'rgb(239, 141, 252)',
-        color: '#fff',
-        fontWeight: '600',
-      } satisfies Partial<CSSStyleDeclaration>);
+      for (const [button, color] of [
+        [selectHonten, HONTEN_COLOR],
+        [selectFutako, FUTAKO_COLOR],
+      ] as const) {
+        Object.assign(button.style, {
+          background: color,
+          borderColor: color,
+          color: '#fff',
+          fontWeight: '600',
+        } satisfies Partial<CSSStyleDeclaration>);
+      }
       const spacer = document.createElement('div');
       spacer.style.flex = '1';
       const cancelBtn = mkBtn('キャンセル');
@@ -944,7 +856,6 @@ export default defineContentScript({
       updatePrintLabel();
     }
 
-
     /* ───────── ツールバー注入（ネイティブ風） ─────────
      * cheriee のページ見出しツールバー（新規予約／ダウンロード／編集 等の行）に、
      * 同じマークアップ・クラスの「印刷」ボタンを並べる。
@@ -1000,6 +911,12 @@ export default defineContentScript({
       return 'other';
     }
 
+    /** 予約の検索・カレンダー画面か（店舗別件数と一括印刷の対象画面）。 */
+    function isListPage(): boolean {
+      const mode = pageMode();
+      return mode === 'search' || mode === 'calendar';
+    }
+
     /**
      * 見出しツールバー行（新規予約／ダウンロード／編集 等が並ぶ div）を探す。
      * テキストに依存せず、app-page-heading 内の app-action-button の親を使う。
@@ -1033,12 +950,7 @@ export default defineContentScript({
      */
     function renderTodayCounts(): void {
       const existing = document.getElementById(`${PREFIX}-counts`);
-      const mode = pageMode();
-      if (
-        !SHOW_COUNTS ||
-        (mode !== 'search' && mode !== 'calendar') ||
-        !todayCounts
-      ) {
+      if (!SHOW_COUNTS || !isListPage() || !todayCounts) {
         existing?.remove();
         return;
       }
@@ -1149,15 +1061,19 @@ export default defineContentScript({
               ]
             : wantCtx === 'all-date'
               ? [
-                  makeNativeButton('ホテル予約印刷（日付指定）', 'fa-print', () =>
-                    openPrintDateDialog(),
+                  makeNativeButton(
+                    'ホテル予約印刷（日付指定）',
+                    'fa-print',
+                    openPrintDateDialog,
                   ),
-                  makeNativeButton('予約表印刷', 'fa-calendar-days', () =>
-                    openReservationMonthDialog(),
+                  makeNativeButton(
+                    '予約表印刷',
+                    'fa-calendar-days',
+                    openReservationMonthDialog,
                   ),
                 ]
               : [makeNativeButton('カルテ印刷', 'fa-print', printSingle)];
-        if (wantCtx === 'all' || wantCtx === 'all-date') {
+        if (wantCtx !== 'single') {
           elements.push(makeNativeButton('スクール来店回数', 'fa-print', () => openSchoolAttendanceDialog(printHtml)));
         }
         elements.forEach((el) => {
@@ -1170,7 +1086,6 @@ export default defineContentScript({
       const cur = row.querySelector<HTMLElement>(`.${TB_MARK}`);
       return (cur?.dataset.ctx as ToolbarCtx) ?? null;
     }
-
 
     /* ───────── 起動 ─────────
      * SPA の再描画でボタンが消えても復活させ、詳細パネルが開いたらツールバー注入。

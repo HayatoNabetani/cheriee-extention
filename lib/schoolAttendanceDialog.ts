@@ -1,3 +1,4 @@
+import { jstToday, lastDayOfMonth } from './jstDate';
 import { KARTE_MESSAGE_SOURCE } from './types';
 import { renderSchoolReport, validSchoolOptions, type SchoolOptions, type SchoolRequest, type SchoolResult } from './schoolAttendance';
 
@@ -72,15 +73,12 @@ export function openSchoolAttendanceDialog(print: (html: string) => void): void 
   };
   const preview = dialog.querySelector('iframe')!;
   const printButton = dialog.querySelector<HTMLButtonElement>('[data-print]')!;
-  const today = new Intl.DateTimeFormat('sv-SE', { timeZone: 'Asia/Tokyo', year: 'numeric', month: '2-digit', day: '2-digit' }).format(new Date());
   const applyMonth = () => {
     if (!/^\d{4}-(0[1-9]|1[0-2])$/.test(month.value)) return;
-    const [year, number] = month.value.split('-').map(Number);
-    const last = new Date(Date.UTC(year!, number!, 0)).getUTCDate();
     start.value = `${month.value}-01`;
-    end.value = `${month.value}-${String(last).padStart(2, '0')}`;
+    end.value = `${month.value}-${String(lastDayOfMonth(month.value)).padStart(2, '0')}`;
   };
-  month.value = today.slice(0, 7);
+  month.value = jstToday().slice(0, 7);
   applyMonth();
   month.addEventListener('change', applyMonth);
   // 手動で日付を変えたときは月指定の表示を解除し、期間との食い違いを防ぐ。

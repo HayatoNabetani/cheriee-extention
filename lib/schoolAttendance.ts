@@ -1,5 +1,14 @@
 import type { CherieeScheduleResponse } from './types';
 
+/** スクール来店回数の対象店舗（ドッグカレッジ）とカレンダー（category.id）。 */
+export const SCHOOL_TENANT_ID = 'e1ac2ad2-9c78-4bf8-a2a0-6579878fd8e5';
+/** スクール生徒 */
+const SCHOOL_CATEGORY_ID = 44590;
+/** 学校関係（体験・入学初日） */
+const NURSERY_CATEGORY_ID = 43423;
+const isSchoolCategory = (id: unknown): boolean =>
+  id === SCHOOL_CATEGORY_ID || id === NURSERY_CATEGORY_ID;
+
 export interface SchoolOptions {
   start: string;
   end: string;
@@ -27,8 +36,8 @@ export function remainingSchoolTickets(data: unknown, animalId: string, now = Da
     if (!value || typeof value !== 'object') throw new Error('チケット情報の形式を確認できませんでした。');
     const c = value as Record<string, unknown>;
     if (c.deleted === true || c.status !== 'AVAILABLE' || c.unit !== 'TICKET') continue;
-    if (c.categoryId !== 43423 && c.categoryId !== 44590) continue;
-    if (c.animalId !== animalId || c.tenantId !== 'e1ac2ad2-9c78-4bf8-a2a0-6579878fd8e5') continue;
+    if (!isSchoolCategory(c.categoryId)) continue;
+    if (c.animalId !== animalId || c.tenantId !== SCHOOL_TENANT_ID) continue;
     const start = c.startedAt == null ? -Infinity : typeof c.startedAt === 'string' ? Date.parse(c.startedAt) : NaN;
     const end = c.expiredAt == null ? Infinity : typeof c.expiredAt === 'string' ? Date.parse(c.expiredAt) : NaN;
     if (Number.isNaN(start) || Number.isNaN(end)) throw new Error('チケットの有効期間を確認できませんでした。');
@@ -79,7 +88,7 @@ export function countSchoolVisits(
   let unidentified = 0;
   for (const s of schedules) {
     const category = s.category?.id;
-    if (category !== 43423 && category !== 44590) continue;
+    if (!isSchoolCategory(category)) continue;
     if (s.id == null || seen.has(s.id)) continue;
     seen.add(s.id);
     const time = Date.parse(s.startedAt ?? '');
@@ -100,7 +109,7 @@ export function countSchoolVisits(
       };
       rows.set(key, row);
     }
-    if (category === 44590) row.school++;
+    if (category === SCHOOL_CATEGORY_ID) row.school++;
     else row.nursery++;
   }
   return { rows: [...rows.values()].sort((a, b) => a.name.localeCompare(b.name, 'ja') || a.owner.localeCompare(b.owner, 'ja')), unidentified };

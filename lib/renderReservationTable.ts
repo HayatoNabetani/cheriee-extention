@@ -1,19 +1,7 @@
-import { calcAge } from './mapResponseToKarte';
+import { hotelStoreOf } from './hotelStores';
+import { calcAge, isCanceled } from './mapResponseToKarte';
+import { esc } from './renderKarte';
 import type { CherieeScheduleResponse } from './types';
-
-export interface ReservationTableEntry {
-  schedule: CherieeScheduleResponse;
-  store: string;
-  categoryId?: number | null;
-}
-
-const esc = (value: unknown): string =>
-  String(value ?? '')
-    .replaceAll('&', '&amp;')
-    .replaceAll('<', '&lt;')
-    .replaceAll('>', '&gt;')
-    .replaceAll('"', '&quot;')
-    .replaceAll("'", '&#039;');
 
 function jstParts(value: string | undefined): {
   month: number;
@@ -72,6 +60,15 @@ function notesOf(schedule: CherieeScheduleResponse): string {
     .join(' / ');
 }
 
+/** どの店舗の予約か。category.name を優先し、無ければ category.id で判定 */
+function storeLabelOf(schedule: CherieeScheduleResponse): string {
+  return (
+    schedule.category?.name ||
+    hotelStoreOf(schedule.category?.id)?.label ||
+    ''
+  );
+}
+
 /** 予約表の犬名から丸括弧内の補足を除く。元の予約データは変更しない。 */
 function reservationDogName(name: string): string {
   let depth = 0;
@@ -88,37 +85,31 @@ function reservationDogName(name: string): string {
   return result.trim();
 }
 
+/** 月間の「ホテル予約表と送迎」。schedules は本店・二子玉のホテル予約。 */
 export function renderReservationTable(
   month: string,
-  entries: ReservationTableEntry[],
+  schedules: CherieeScheduleResponse[],
 ): string {
   const [year, monthNumber] = month.split('-').map(Number);
   const printedAt = new Date();
-  const rows = entries
+  const rows = schedules
     .slice()
     .sort(
       (a, b) =>
-        (a.schedule.startedAt ?? '').localeCompare(b.schedule.startedAt ?? '') ||
-        a.store.localeCompare(b.store) ||
-        (a.schedule.animal?.name ?? '').localeCompare(
-          b.schedule.animal?.name ?? '',
-        ),
+        (a.startedAt ?? '').localeCompare(b.startedAt ?? '') ||
+        storeLabelOf(a).localeCompare(storeLabelOf(b)) ||
+        (a.animal?.name ?? '').localeCompare(b.animal?.name ?? ''),
     )
-    .map(({ schedule, store, categoryId }) => {
+    .map((schedule) => {
       const animal = schedule.animal;
       const name = reservationDogName(animal?.name ?? '');
       const breed = animal?.breed ?? '';
       const sex = animal?.sex === 'MALE' ? 'オス' : animal?.sex === 'FEMALE' ? 'メス' : '';
       const age = calcAge(animal?.birthday, printedAt);
       const owner = animal?.customer?.lastName ?? '';
-      const canceled = /CANCEL/i.test(schedule.status ?? '');
-      const storeClass = categoryId === 54245 || store.includes('二子玉')
-        ? 'store-futako'
-        : categoryId === 43275 ||
-            store.includes('本店') ||
-            store.includes('ドッグカレッジ')
-          ? 'store-honten'
-          : '';
+      const canceled = isCanceled(schedule.status);
+      const store = hotelStoreOf(schedule.category?.id);
+      const storeClass = store ? `store-${store.key}` : '';
       const notes = notesOf(schedule);
       return `<tr class="${canceled ? 'canceled' : ''}">
         <td class="name ${storeClass}">${esc(name)}${canceled ? '<span class="tag">キャンセル</span>' : ''}</td>
@@ -164,7 +155,7 @@ tr { break-inside: avoid; page-break-inside: avoid; } tr.canceled { color: #777;
 thead { display: table-header-group; }
 </style></head><body>
 <h1>${year}年${monthNumber}月　ホテル予約表と送迎</h1>
-<div class="meta"><span class="legend store-honten">本店</span><span class="legend store-futako">二子玉</span><span>全${entries.length}件</span></div>
+<div class="meta"><span class="legend store-honten">本店</span><span class="legend store-futako">二子玉</span><span>全${schedules.length}件</span></div>
 <table>
 <colgroup>
   <col style="width:12%"><col style="width:10%"><col style="width:5%"><col style="width:5.5%"><col style="width:9%">

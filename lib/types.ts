@@ -91,48 +91,52 @@ export interface CherieeScheduleResponse {
 /** window.postMessage で渡すメッセージの識別子 */
 export const KARTE_MESSAGE_SOURCE = 'cheriee-karte' as const;
 
-export interface ScheduleCapturedMessage {
+interface KarteMessage<T extends string> {
   source: typeof KARTE_MESSAGE_SOURCE;
-  type: 'schedule-response';
+  type: T;
+}
+
+/** 指定した type の自前メッセージか。個別の項目は各ガードで確かめる。 */
+function isKarteMessage(
+  value: unknown,
+  type: string,
+): value is Record<string, unknown> {
+  if (typeof value !== 'object' || value === null) return false;
+  const m = value as Record<string, unknown>;
+  return m.source === KARTE_MESSAGE_SOURCE && m.type === type;
+}
+
+/** 横取り・再取得した予約詳細（MAIN → ISOLATED） */
+export interface ScheduleCapturedMessage extends KarteMessage<'schedule-response'> {
   scheduleId: string;
   data: CherieeScheduleResponse;
-  /** 横取り時に控えた Authorization（補助方式での再フェッチ用。任意） */
-  auth?: string;
-  /** リクエストURL（companyId 抽出等に利用可） */
+  /** リクエストURL（companyId の抽出に使う） */
   url?: string;
 }
 
 export function isScheduleCapturedMessage(
   value: unknown,
 ): value is ScheduleCapturedMessage {
-  if (typeof value !== 'object' || value === null) return false;
-  const m = value as Record<string, unknown>;
   return (
-    m.source === KARTE_MESSAGE_SOURCE &&
-    m.type === 'schedule-response' &&
-    typeof m.scheduleId === 'string' &&
-    typeof m.data === 'object' &&
-    m.data !== null
+    isKarteMessage(value, 'schedule-response') &&
+    typeof value.scheduleId === 'string' &&
+    typeof value.data === 'object' &&
+    value.data !== null
   );
 }
 
 /** シェリーが読み込んだ会社別のスタッフ名（MAIN → ISOLATED）。 */
-export interface StaffNamesMessage {
-  source: typeof KARTE_MESSAGE_SOURCE;
-  type: 'staff-names';
+export interface StaffNamesMessage extends KarteMessage<'staff-names'> {
   companyId: string;
   names: [id: string, name: string][];
 }
 
 export function isStaffNamesMessage(value: unknown): value is StaffNamesMessage {
-  if (typeof value !== 'object' || value === null) return false;
-  const m = value as Record<string, unknown>;
   return (
-    m.source === KARTE_MESSAGE_SOURCE &&
-    m.type === 'staff-names' &&
-    typeof m.companyId === 'string' &&
-    Array.isArray(m.names) &&
-    m.names.every((entry) =>
+    isKarteMessage(value, 'staff-names') &&
+    typeof value.companyId === 'string' &&
+    Array.isArray(value.names) &&
+    value.names.every((entry) =>
       Array.isArray(entry) &&
       typeof entry[0] === 'string' &&
       typeof entry[1] === 'string',
@@ -140,137 +144,79 @@ export function isStaffNamesMessage(value: unknown): value is StaffNamesMessage 
   );
 }
 
-/** 一覧API横取りで得た予約IDの集合（MAIN → ISOLATED） */
-export interface ScheduleListMessage {
-  source: typeof KARTE_MESSAGE_SOURCE;
-  type: 'schedule-list';
-  /** 一覧に含まれる予約ID（文字列化済み） */
-  ids: string[];
-}
-
-export function isScheduleListMessage(
-  value: unknown,
-): value is ScheduleListMessage {
-  if (typeof value !== 'object' || value === null) return false;
-  const m = value as Record<string, unknown>;
-  return (
-    m.source === KARTE_MESSAGE_SOURCE &&
-    m.type === 'schedule-list' &&
-    Array.isArray(m.ids)
-  );
-}
-
 /** 詳細の再取得依頼（ISOLATED → MAIN）。保存済みトークンで MAIN がfetchする。 */
-export interface FetchRequestMessage {
-  source: typeof KARTE_MESSAGE_SOURCE;
-  type: 'fetch-request';
+export interface FetchRequestMessage extends KarteMessage<'fetch-request'> {
   ids: string[];
 }
 
 export function isFetchRequestMessage(
   value: unknown,
 ): value is FetchRequestMessage {
-  if (typeof value !== 'object' || value === null) return false;
-  const m = value as Record<string, unknown>;
-  return (
-    m.source === KARTE_MESSAGE_SOURCE &&
-    m.type === 'fetch-request' &&
-    Array.isArray(m.ids)
-  );
+  return isKarteMessage(value, 'fetch-request') && Array.isArray(value.ids);
 }
 
 /** 再取得の完了通知（MAIN → ISOLATED） */
-export interface FetchDoneMessage {
-  source: typeof KARTE_MESSAGE_SOURCE;
-  type: 'fetch-done';
-  ids: string[];
+export interface FetchDoneMessage extends KarteMessage<'fetch-done'> {
   /** 取得失敗件数 */
   errors: number;
   /** トークン/会社ID未取得などで実行できなかった場合の理由 */
   reason?: 'no-token';
 }
 
-export function isFetchDoneMessage(
-  value: unknown,
-): value is FetchDoneMessage {
-  if (typeof value !== 'object' || value === null) return false;
-  const m = value as Record<string, unknown>;
-  return m.source === KARTE_MESSAGE_SOURCE && m.type === 'fetch-done';
+export function isFetchDoneMessage(value: unknown): value is FetchDoneMessage {
+  return isKarteMessage(value, 'fetch-done');
 }
 
 /** 表示中の期間（検索ボディ/カレンダークエリ）を捕捉した通知（MAIN → ISOLATED）。
  * これを受けて ISOLATED 側が店舗別件数を再取得する。 */
-export interface RangeCapturedMessage {
-  source: typeof KARTE_MESSAGE_SOURCE;
-  type: 'range-captured';
-}
+export type RangeCapturedMessage = KarteMessage<'range-captured'>;
 
 export function isRangeCapturedMessage(
   value: unknown,
 ): value is RangeCapturedMessage {
-  if (typeof value !== 'object' || value === null) return false;
-  const m = value as Record<string, unknown>;
-  return m.source === KARTE_MESSAGE_SOURCE && m.type === 'range-captured';
+  return isKarteMessage(value, 'range-captured');
 }
 
+/** 一括印刷の出力先: カルテ・名札 / 月間の予約表 */
+export type PrintOutput = 'karte' | 'reservation-table';
+
 /** 「全て印刷」用に、全店舗・対象期間の予約IDを集める依頼（ISOLATED → MAIN） */
-export interface GatherPrintRequestMessage {
-  source: typeof KARTE_MESSAGE_SOURCE;
-  type: 'gather-print-request';
+export interface GatherPrintRequestMessage extends KarteMessage<'gather-print-request'> {
   /** 指定時は表示中の期間ではなく、このJST日付のチェックイン予約を収集する。 */
   targetDate?: string;
   /** 指定時は、この月にチェックインする予約表用データを収集する。 */
   targetMonth?: string;
-  output?: 'karte' | 'reservation-table';
+  output?: PrintOutput;
 }
 
 export function isGatherPrintRequestMessage(
   value: unknown,
 ): value is GatherPrintRequestMessage {
-  if (typeof value !== 'object' || value === null) return false;
-  const m = value as Record<string, unknown>;
-  return (
-    m.source === KARTE_MESSAGE_SOURCE && m.type === 'gather-print-request'
-  );
+  return isKarteMessage(value, 'gather-print-request');
 }
 
 /** 集めた予約ID（全店舗・対象期間）の返却（MAIN → ISOLATED） */
-export interface PrintIdsMessage {
-  source: typeof KARTE_MESSAGE_SOURCE;
-  type: 'print-ids';
+export interface PrintIdsMessage extends KarteMessage<'print-ids'> {
   ids: string[];
   reason?: 'no-token' | 'no-range';
   /** 対象にするチェックイン日（JST, YYYY-MM-DD） */
   targetStartDate?: string;
   /** 予約表の対象月（JST, YYYY-MM） */
   targetMonth?: string;
-  output?: 'karte' | 'reservation-table';
+  output?: PrintOutput;
 }
 
-export function isPrintIdsMessage(
-  value: unknown,
-): value is PrintIdsMessage {
-  if (typeof value !== 'object' || value === null) return false;
-  const m = value as Record<string, unknown>;
-  return (
-    m.source === KARTE_MESSAGE_SOURCE &&
-    m.type === 'print-ids' &&
-    Array.isArray(m.ids)
-  );
+export function isPrintIdsMessage(value: unknown): value is PrintIdsMessage {
+  return isKarteMessage(value, 'print-ids') && Array.isArray(value.ids);
 }
 
 /** 本日の店舗別予約数の取得依頼（ISOLATED → MAIN） */
-export interface TodayCountsRequestMessage {
-  source: typeof KARTE_MESSAGE_SOURCE;
-  type: 'today-counts-request';
-}
+export type TodayCountsRequestMessage = KarteMessage<'today-counts-request'>;
 
 export function isTodayCountsRequestMessage(
   value: unknown,
 ): value is TodayCountsRequestMessage {
-  if (typeof value !== 'object' || value === null) return false;
-  const m = value as Record<string, unknown>;
-  return m.source === KARTE_MESSAGE_SOURCE && m.type === 'today-counts-request';
+  return isKarteMessage(value, 'today-counts-request');
 }
 
 /** 1店舗ぶんの件数（count が null は取得失敗） */
@@ -287,9 +233,7 @@ export interface CountGroup {
 }
 
 /** 店舗別予約数（MAIN → ISOLATED）。groups[0]=本日, [1]=選択日(任意) */
-export interface TodayCountsMessage {
-  source: typeof KARTE_MESSAGE_SOURCE;
-  type: 'today-counts';
+export interface TodayCountsMessage extends KarteMessage<'today-counts'> {
   groups: CountGroup[];
   reason?: 'no-token';
 }
@@ -297,11 +241,5 @@ export interface TodayCountsMessage {
 export function isTodayCountsMessage(
   value: unknown,
 ): value is TodayCountsMessage {
-  if (typeof value !== 'object' || value === null) return false;
-  const m = value as Record<string, unknown>;
-  return (
-    m.source === KARTE_MESSAGE_SOURCE &&
-    m.type === 'today-counts' &&
-    Array.isArray(m.groups)
-  );
+  return isKarteMessage(value, 'today-counts') && Array.isArray(value.groups);
 }

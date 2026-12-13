@@ -204,7 +204,7 @@ function formatAmount(n: number | undefined): string {
 }
 
 /** キャンセル系ステータス判定 */
-function isCanceled(status: string | undefined): boolean {
+export function isCanceled(status: string | undefined): boolean {
   if (!status) return false;
   return /CANCEL/i.test(status);
 }
@@ -250,10 +250,9 @@ export function mapResponseToKarte(
     : opts.staffName?.trim() ?? '';
 
   const contactName =
-    [owner.lastName, owner.firstName].filter(Boolean).join(' ').trim() || '';
+    [owner.lastName, owner.firstName].filter(Boolean).join(' ').trim();
   const contactAddress =
-    [owner.prefecture, owner.city, owner.address].filter(Boolean).join('') ||
-    '';
+    [owner.prefecture, owner.city, owner.address].filter(Boolean).join('');
   const tel = [owner.telephone1, owner.telephone2]
     .filter(Boolean)
     .join(' / ');
