@@ -104,7 +104,7 @@ export function renderReservationTable(
       const animal = schedule.animal;
       const name = reservationDogName(animal?.name ?? '');
       const breed = animal?.breed ?? '';
-      const sex = animal?.sex === 'MALE' ? 'オス' : animal?.sex === 'FEMALE' ? 'メス' : '';
+      const sex = animal?.sex === 'MALE' ? '♂' : animal?.sex === 'FEMALE' ? '♀' : '';
       const age = calcAge(animal?.birthday, printedAt);
       const owner = animal?.customer?.lastName ?? '';
       const canceled = isCanceled(schedule.status);
