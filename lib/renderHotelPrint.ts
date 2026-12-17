@@ -1,4 +1,5 @@
 import type { Karte } from './mapResponseToKarte';
+import { mergeFamilyKartes } from './mergeFamilyKartes';
 import {
   HOTEL_KARTE_HEIGHT_MM,
   HOTEL_KARTE_STYLES,
@@ -84,15 +85,15 @@ const SHEET_STYLES = `
   .hotel-print-mini-wide-tag .hotel-print-source { zoom: ${MINI_WIDE_TAG_SCALE}; }
 `;
 
-/** 選択した予約ごとに、カルテと名札をA4用紙にまとめる。 */
+/** 選択した予約ごとに、カルテと名札をA4用紙にまとめる。同じ家の犬は1枚にする。 */
 export function renderHotelPrint(kartes: Karte[]): string {
-  const sheets = kartes.map((karte) => {
+  const sheets = mergeFamilyKartes(kartes).map(({ karte, sexMarks }) => {
     const name = [karte.ownerLastName, karte.animalName].filter(Boolean).join('　');
     const wideTag = renderWideHotelNameTag(karte, name);
     return `
     <section class="hotel-print-sheet" aria-label="ホテル予約印刷">
       <div class="hotel-print-piece hotel-print-karte">
-        <div class="hotel-print-source">${renderHotelKarte(karte, name)}</div>
+        <div class="hotel-print-source">${renderHotelKarte(karte, name, sexMarks)}</div>
       </div>
       <div class="hotel-print-piece hotel-print-wide-tag">
         <div class="hotel-print-source">${wideTag}</div>

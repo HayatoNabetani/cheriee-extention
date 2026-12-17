@@ -51,7 +51,8 @@ function estimateLineWidths(value: string): number[] {
 
 function estimateHeight(lineWidths: number[], width: number, fontSize: number): number {
   const lines = lineWidths.reduce((sum, length) =>
-    sum + Math.max(1, Math.ceil(length * fontSize / width)), 0,
+    // 文字は行末で途中まで入らないので、1行に収まる字数は切り捨てで数える。
+    sum + Math.max(1, Math.ceil(length / Math.max(1, Math.floor(width / fontSize)))), 0,
   );
   return lines * fontSize * LINE_HEIGHT;
 }
@@ -89,7 +90,11 @@ function mark(label: string, left: number, top: number, width: number, height: n
   return `<span class="hotel-karte-mark" role="img" aria-label="${esc(label)}" style="${bounds(left, top, width, height)}"></span>`;
 }
 
-export function renderHotelKarte(karte: Karte, name: string): string {
+export function renderHotelKarte(
+  karte: Karte,
+  name: string,
+  sexMarks: Karte['sexMark'][] = [karte.sexMark],
+): string {
   const [, inMonth = '', inDay = ''] = (karte.startDate ?? '').split('/');
   const [, outMonth = '', outDay = ''] = (karte.endDate ?? '').split('/');
   const [, nights = '', days = ''] = /^(\d+)泊(\d+)日$/.exec(karte.stay) ?? [];
@@ -105,25 +110,25 @@ export function renderHotelKarte(karte: Karte, name: string): string {
   return `<section class="hotel-karte" aria-label="ご予約カルテ">
     <svg class="hotel-karte-original" viewBox="0 0 ${WIDTH} ${HEIGHT}" aria-hidden="true"><use href="#hotel-karte-template" width="${WIDTH}" height="${HEIGHT}"/></svg>
     ${mark('ホテル', 89, 49, 44, 19)}
-    ${field(karte.staff, 301, 56, 50, 15, 9)}
-    ${field(karte.receivedDate, 356, 56, 49, 15, 9)}
-    ${field(name, 92, 85, 172, 34, 18)}
-    ${field(karte.breed, 275, 85, 76, 34, 10)}
-    ${karte.sexMark === '♂' ? mark('♂', 362, 93, 16, 17) : ''}
-    ${karte.sexMark === '♀' ? mark('♀', 382.5, 93, 16, 17) : ''}
-    ${field(inMonth, 96, 129, 30, 22, 10, 'center')}
-    ${field(inDay, 130, 129, 27, 22, 10, 'center')}
-    ${field(karte.inWeekday ?? '', 161, 129, 19, 22, 10, 'center')}
-    ${field(outMonth, 221, 129, 26, 22, 10, 'center')}
-    ${field(outDay, 253, 129, 34, 22, 10, 'center')}
-    ${field(karte.outWeekday ?? '', 292, 129, 19, 22, 10, 'center')}
-    ${field(nights, 317, 129, 33, 22, 10, 'center')}
-    ${field(days, 361, 129, 27, 22, 10, 'center')}
-    ${field(karte.inTime, 140, 160, 99, 35, 15, 'center')}
-    ${field(karte.outTime, 303, 160, 100, 35, 15, 'center')}
-    ${field(detailsInNotes ? '備考参照' : details, 166, 236, DETAILS_WIDTH, DETAILS_HEIGHT, 9)}
+    ${field(karte.staff, 301, 56, 50, 15, 11)}
+    ${field(karte.receivedDate.slice(2), 356, 56, 49, 15, 11)}
+    ${field(name, 92, 85, 172, 34, 22)}
+    ${field(karte.breed, 275, 85, 76, 34, 13)}
+    ${sexMarks.includes('♂') ? mark('♂', 362, 93, 16, 17) : ''}
+    ${sexMarks.includes('♀') ? mark('♀', 382.5, 93, 16, 17) : ''}
+    ${field(inMonth, 96, 129, 30, 22, 15, 'center')}
+    ${field(inDay, 130, 129, 27, 22, 15, 'center')}
+    ${field(karte.inWeekday ?? '', 161, 129, 19, 22, 15, 'center')}
+    ${field(outMonth, 221, 129, 26, 22, 15, 'center')}
+    ${field(outDay, 253, 129, 34, 22, 15, 'center')}
+    ${field(karte.outWeekday ?? '', 292, 129, 19, 22, 15, 'center')}
+    ${field(nights, 317, 129, 33, 22, 15, 'center')}
+    ${field(days, 361, 129, 27, 22, 15, 'center')}
+    ${field(karte.inTime, 140, 160, 99, 35, 22, 'center')}
+    ${field(karte.outTime, 303, 160, 100, 35, 22, 'center')}
+    ${field(detailsInNotes ? '備考参照' : details, 166, 236, DETAILS_WIDTH, DETAILS_HEIGHT, 12)}
     ${karte.medicine === '有' ? mark('お薬有', 133, 320, 19, 18) : ''}
     ${karte.medicine === '無' ? mark('お薬無', 101, 320, 19, 18) : ''}
-    ${field(notes, 36, 406, 368, 170, 10, 'notes')}
+    ${field(notes, 36, 406, 368, 170, 13, 'notes')}
   </section>`;
 }

@@ -16,6 +16,7 @@ import {
 import { mapResponseToKarte, type Karte } from '@/lib/mapResponseToKarte';
 import { renderKarte } from '@/lib/renderKarte';
 import { renderHotelPrint } from '@/lib/renderHotelPrint';
+import { mergeFamilyKartes } from '@/lib/mergeFamilyKartes';
 import { hotelStoreOf } from '@/lib/hotelStores';
 import { jstDateOf, jstToday } from '@/lib/jstDate';
 import { openHotelPrintDateDialog } from '@/lib/hotelPrintDateDialog';
@@ -667,7 +668,8 @@ export default defineContentScript({
         addHeaderNote(breakdown);
       }
       addHeaderNote(
-        '1件につき、カルテ・名札・横長名札とその縮小版をA4用紙1枚に印刷します。',
+        '1行につき、カルテ・名札・横長名札とその縮小版をA4用紙1枚に印刷します。' +
+          '同じ姓で同じ日時にチェックイン・アウトする予約は、1行（1枚）にまとめています。',
       );
 
       // キャンセル系が含まれる場合は「除外している」旨の注意書きを出す
@@ -697,7 +699,17 @@ export default defineContentScript({
             ? HONTEN_COLOR
             : '#6b7280';
 
-      for (const { id, karte, store } of entries) {
+      // 同じ家の犬は、印刷と同じく1行（=用紙1枚）にまとめて選ぶ。
+      const sheets = mergeFamilyKartes(entries.map((e) => e.karte)).map((sheet) => {
+        const members = sheet.sources.map((i) => entries[i]!);
+        return {
+          ids: members.map((m) => m.id),
+          karte: sheet.karte,
+          store: members[0]!.store,
+          owner: members[0]!.karte.contact.name,
+        };
+      });
+      for (const { ids: sheetIds, karte, store, owner: ownerName } of sheets) {
         const row = document.createElement('label');
         Object.assign(row.style, {
           display: 'flex',
@@ -713,14 +725,14 @@ export default defineContentScript({
         cb.type = 'checkbox';
         // キャンセル系は手動でチェックした時のみ印刷対象（初期選択・一括選択の対象外）
         cb.checked = !karte.canceled;
-        cb.dataset.id = id;
+        cb.dataset.ids = sheetIds.join(',');
         cb.dataset.store = store; // 店舗別の一括選択で使う
         if (karte.canceled) cb.dataset.canceled = '1';
         checkboxes.push(cb);
 
         const text = document.createElement('div');
         const title = document.createElement('div');
-        const owner = karte.contact.name || '(飼い主名不明)';
+        const owner = ownerName || '(飼い主名不明)';
         title.textContent =
           `${owner}` +
           `${karte.animalName ? `　／　${karte.animalName}` : ''}` +
@@ -803,7 +815,7 @@ export default defineContentScript({
 
       const updatePrintLabel = () => {
         const n = checkboxes.filter((c) => c.checked).length;
-        printBtn.textContent = `印刷（${n}件）`;
+        printBtn.textContent = `印刷（${n}枚）`;
         printBtn.disabled = n === 0;
         printBtn.style.opacity = n === 0 ? '0.5' : '1';
       };
@@ -836,7 +848,9 @@ export default defineContentScript({
         if (e.target === overlay) close();
       });
       printBtn.addEventListener('click', () => {
-        const ids = checkboxes.filter((c) => c.checked).map((c) => c.dataset.id!);
+        const ids = checkboxes
+          .filter((c) => c.checked)
+          .flatMap((c) => (c.dataset.ids ?? '').split(',').filter(Boolean));
         close();
         printBatch(ids);
       });
