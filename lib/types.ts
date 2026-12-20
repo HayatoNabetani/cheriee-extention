@@ -177,14 +177,14 @@ export function isRangeCapturedMessage(
   return isKarteMessage(value, 'range-captured');
 }
 
-/** 一括印刷の出力先: カルテ・名札 / 月間の予約表 */
-export type PrintOutput = 'karte' | 'reservation-table';
+/** 一括印刷の出力先: カルテ・名札 / 月間のホテル予約表 / 月間のトリミング予約表 */
+export type PrintOutput = 'karte' | 'reservation-table' | 'trimming-table';
 
 /** 「全て印刷」用に、全店舗・対象期間の予約IDを集める依頼（ISOLATED → MAIN） */
 export interface GatherPrintRequestMessage extends KarteMessage<'gather-print-request'> {
   /** 指定時は表示中の期間ではなく、このJST日付のチェックイン予約を収集する。 */
   targetDate?: string;
-  /** 指定時は、この月にチェックインする予約表用データを収集する。 */
+  /** 指定時は、この月に始まる予約（予約表用）を収集する。 */
   targetMonth?: string;
   output?: PrintOutput;
 }

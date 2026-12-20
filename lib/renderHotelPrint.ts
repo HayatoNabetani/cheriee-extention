@@ -78,6 +78,12 @@ const SHEET_STYLES = `
     width: ${SMALL_TAG_PRINT_WIDTH}mm;
     height: ${HOTEL_NAME_TAG_SIZE.height * PRINT_SCALE}mm;
   }
+  /* 名札（小）の右の余白に、横長名札の縮小版を縦に2枚並べる。 */
+  .hotel-print-mini-column {
+    display: flex;
+    flex-direction: column;
+    gap: ${PRINT_GAP_MM}mm;
+  }
   .hotel-print-mini-wide-tag {
     width: ${MINI_WIDE_TAG_PRINT_WIDTH}mm;
     height: ${WIDE_HOTEL_NAME_TAG_SIZE.height * MINI_WIDE_TAG_SCALE}mm;
@@ -90,6 +96,10 @@ export function renderHotelPrint(kartes: Karte[]): string {
   const sheets = mergeFamilyKartes(kartes).map(({ karte, sexMarks }) => {
     const name = [karte.ownerLastName, karte.animalName].filter(Boolean).join('　');
     const wideTag = renderWideHotelNameTag(karte, name);
+    const miniWideTag = `
+          <div class="hotel-print-piece hotel-print-mini-wide-tag">
+            <div class="hotel-print-source">${wideTag}</div>
+          </div>`;
     return `
     <section class="hotel-print-sheet" aria-label="ホテル予約印刷">
       <div class="hotel-print-piece hotel-print-karte">
@@ -102,9 +112,7 @@ export function renderHotelPrint(kartes: Karte[]): string {
         <div class="hotel-print-piece hotel-print-small-tag">
           <div class="hotel-print-source">${renderHotelNameTag(karte, name)}</div>
         </div>
-        <div class="hotel-print-piece hotel-print-mini-wide-tag">
-          <div class="hotel-print-source">${wideTag}</div>
-        </div>
+        <div class="hotel-print-mini-column">${miniWideTag}${miniWideTag}</div>
       </div>
     </section>`;
   }).join('\n');

@@ -21,6 +21,7 @@ import { hotelStoreOf } from '@/lib/hotelStores';
 import { jstDateOf, jstToday } from '@/lib/jstDate';
 import { openHotelPrintDateDialog } from '@/lib/hotelPrintDateDialog';
 import { renderReservationTable } from '@/lib/renderReservationTable';
+import { isTrimmingSchedule, renderTrimmingTable } from '@/lib/renderTrimmingTable';
 import { openSchoolAttendanceDialog } from '@/lib/schoolAttendanceDialog';
 
 /**
@@ -31,6 +32,7 @@ import { openSchoolAttendanceDialog } from '@/lib/schoolAttendanceDialog';
  * - ホテル予約印刷: 全店舗・対象期間のホテル予約を保存済みトークンで取得し、
  *   選択ダイアログ経由でまとめて印刷。
  * - 予約表印刷: 対象月にチェックインするホテル予約を一覧表で印刷。
+ * - トリミング予約表印刷: 対象月のトリミング予約を一覧表で印刷。
  *
  * 印刷は非表示 iframe 経由で行い、別ウィンドウを開かず印刷ダイアログのみ出す。
  *
@@ -356,13 +358,25 @@ export default defineContentScript({
       );
     }
 
+    function startTrimmingTable(targetMonth: string): void {
+      startGather(
+        { output: 'trimming-table', targetMonth },
+        'トリミング予約表',
+        `全店舗・トリミング・${targetMonth}`,
+      );
+    }
+
     /** カレンダー画面用の日付選択。初期値は本日(JST)。 */
     function openPrintDateDialog(): void {
       openHotelPrintDateDialog(jstToday(), startPrintAll);
     }
 
-    /** 月間の「ホテル予約表と送迎」を作る対象月選択。 */
-    function openReservationMonthDialog(): void {
+    /** 月間の予約表（ホテル／トリミング）を作る対象月選択。 */
+    function openMonthDialog(
+      titleText: string,
+      noteText: string,
+      onSelect: (month: string) => void,
+    ): void {
       const overlay = makeOverlay(`${PREFIX}-month-dialog`);
 
       const form = document.createElement('form');
@@ -377,11 +391,11 @@ export default defineContentScript({
       } satisfies Partial<CSSStyleDeclaration>);
 
       const title = document.createElement('div');
-      title.textContent = '予約表の対象月を選択';
+      title.textContent = titleText;
       Object.assign(title.style, { fontSize: '16px', fontWeight: '700' });
 
       const note = document.createElement('div');
-      note.textContent = '選択した月にチェックインするホテル予約を一覧印刷します。';
+      note.textContent = noteText;
       Object.assign(note.style, {
         marginTop: '6px',
         color: '#666',
@@ -442,7 +456,7 @@ export default defineContentScript({
         event.preventDefault();
         if (!input.value) return;
         close();
-        startReservationTable(input.value);
+        onSelect(input.value);
       });
 
       actions.append(cancel, submit);
@@ -517,6 +531,27 @@ export default defineContentScript({
       }
       if (errors > 0) {
         console.warn(`[cheriee-karte] 再取得に ${errors} 件失敗しました`);
+      }
+      if (output === 'trimming-table' && targetMonth) {
+        // トリミングのカレンダーで、対象月に始まる予約だけに絞る。キャンセルは除く。
+        const rows = wanted.flatMap((id) => {
+          const captured = cache.get(id);
+          if (
+            !captured ||
+            !isTrimmingSchedule(captured.data) ||
+            !jstDateOf(captured.data.startedAt)?.startsWith(targetMonth)
+          ) {
+            return [];
+          }
+          const karte = mapCapturedKarte(captured);
+          return karte.canceled ? [] : [{ schedule: captured.data, staff: karte.staff }];
+        });
+        if (rows.length === 0) {
+          alert('対象月のトリミング予約が見つかりませんでした。');
+          return;
+        }
+        printHtml(renderTrimmingTable(targetMonth, rows));
+        return;
       }
       // 本店・二子玉のペットホテル（カテゴリID）の予約だけに絞る。予約表はキャンセルを除く。
       // 日付指定時は、検索APIが「その日に滞在中」の予約も返すため、startedAt の
@@ -668,7 +703,7 @@ export default defineContentScript({
         addHeaderNote(breakdown);
       }
       addHeaderNote(
-        '1行につき、カルテ・名札・横長名札とその縮小版をA4用紙1枚に印刷します。' +
+        '1行につき、カルテ・名札・横長名札とその縮小版2枚をA4用紙1枚に印刷します。' +
           '同じ姓で同じ日時にチェックイン・アウトする予約は、1行（1枚）にまとめています。',
       );
 
@@ -1080,10 +1115,19 @@ export default defineContentScript({
                     'fa-print',
                     openPrintDateDialog,
                   ),
-                  makeNativeButton(
-                    '予約表印刷',
-                    'fa-calendar-days',
-                    openReservationMonthDialog,
+                  makeNativeButton('予約表印刷', 'fa-calendar-days', () =>
+                    openMonthDialog(
+                      '予約表の対象月を選択',
+                      '選択した月にチェックインするホテル予約を一覧印刷します。',
+                      startReservationTable,
+                    ),
+                  ),
+                  makeNativeButton('トリミング予約表印刷', 'fa-scissors', () =>
+                    openMonthDialog(
+                      'トリミング予約表の対象月を選択',
+                      '選択した月のトリミング予約を一覧印刷します。',
+                      startTrimmingTable,
+                    ),
                   ),
                 ]
               : [makeNativeButton('カルテ印刷', 'fa-print', printSingle)];

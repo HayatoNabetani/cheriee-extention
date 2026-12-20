@@ -3,7 +3,7 @@ import { calcAge, isCanceled } from './mapResponseToKarte';
 import { esc } from './renderKarte';
 import type { CherieeScheduleResponse } from './types';
 
-function jstParts(value: string | undefined): {
+export function jstParts(value: string | undefined): {
   month: number;
   day: number;
   weekday: string;
@@ -69,8 +69,8 @@ function storeLabelOf(schedule: CherieeScheduleResponse): string {
   );
 }
 
-/** 予約表の犬名から丸括弧内の補足を除く。元の予約データは変更しない。 */
-function reservationDogName(name: string): string {
+/** 予約表の名前から丸括弧内の補足を除く。元の予約データは変更しない。 */
+export function withoutParentheses(name: string): string {
   let depth = 0;
   let result = '';
   for (const char of name) {
@@ -102,7 +102,7 @@ export function renderReservationTable(
     )
     .map((schedule) => {
       const animal = schedule.animal;
-      const name = reservationDogName(animal?.name ?? '');
+      const name = withoutParentheses(animal?.name ?? '');
       const breed = animal?.breed ?? '';
       const sex = animal?.sex === 'MALE' ? '♂' : animal?.sex === 'FEMALE' ? '♀' : '';
       const age = calcAge(animal?.birthday, printedAt);

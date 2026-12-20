@@ -412,6 +412,8 @@ export default defineContentScript({
      * 1店舗・指定期間で /schedules/search を叩き、予約IDを返す。失敗時は null。
      * 検索ボディ(template)の条件（カテゴリ/リソース/状態など）はそのまま使い、
      * 店舗(tenantId)と日付(start/end)だけを差し替える。
+     * 月間の予約表は1ページ（500件）を超えうるため、新しいIDが出なくなるまで
+     * ページを進める。
      */
     async function searchIds(
       companyId: string,
@@ -420,21 +422,30 @@ export default defineContentScript({
       range: { start: string; end: string },
       template: Record<string, unknown>,
     ): Promise<string[] | null> {
+      const size = 500;
+      const ids = new Set<string>();
       try {
-        const res = await origFetch(`${apiBase(companyId)}/schedules/search`, {
-          method: 'POST',
-          headers: apiHeaders(token),
-          body: JSON.stringify({
-            sort: 'CREATED',
-            ...template,
-            tenantId,
-            start: range.start,
-            end: range.end,
-            page: 1,
-            size: 500,
-          }),
-        });
-        return res.ok ? extractListIds(await res.json()) : null;
+        for (let page = 1; page <= 100; page++) {
+          const res = await origFetch(`${apiBase(companyId)}/schedules/search`, {
+            method: 'POST',
+            headers: apiHeaders(token),
+            body: JSON.stringify({
+              sort: 'CREATED',
+              ...template,
+              tenantId,
+              start: range.start,
+              end: range.end,
+              page,
+              size,
+            }),
+          });
+          if (!res.ok) return null;
+          const pageIds = extractListIds(await res.json());
+          const previous = ids.size;
+          pageIds.forEach((id) => ids.add(id));
+          if (pageIds.length < size || ids.size === previous) break;
+        }
+        return [...ids];
       } catch {
         return null;
       }
@@ -699,8 +710,9 @@ export default defineContentScript({
         void gatherForPrint(
           event.data.targetDate,
           event.data.targetMonth,
-          event.data.output === 'reservation-table'
-            ? 'reservation-table'
+          event.data.output === 'reservation-table' ||
+            event.data.output === 'trimming-table'
+            ? event.data.output
             : 'karte',
         );
         return;
