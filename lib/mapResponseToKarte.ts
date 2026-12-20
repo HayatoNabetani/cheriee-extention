@@ -1,3 +1,5 @@
+import { hotelStoreOf } from './hotelStores';
+import { isTrimmingCategory } from './trimmingCategories';
 import type { CherieeScheduleResponse } from './types';
 
 /**
@@ -135,12 +137,17 @@ function formatJstShort(iso: string | undefined): string {
   return `${pad2(p.month)}/${pad2(p.day)} ${pad2(p.hour)}:${pad2(p.minute)}`;
 }
 
-/** 区分マッピング: PET_HOTEL→ホテル / GROOMING|TRIMMING→トリミング / 他→その他 */
-function mapCategory(category: string | undefined): Karte['category'] {
+/**
+ * 区分マッピング。種別（PET_HOTEL / PET_SALON）には「学科」「二子玉セルフ」など
+ * 別用途のカレンダーも含まれるため、カレンダーID（category.id）で判定する。
+ * 本店・二子玉のペットホテル→ホテル / トリミングサロン→トリミング / 他→その他
+ */
+function mapCategory(
+  category: CherieeScheduleResponse['category'],
+): Karte['category'] {
   if (!category) return '';
-  const c = category.toUpperCase();
-  if (c.includes('HOTEL')) return 'ホテル';
-  if (c.includes('GROOMING') || c.includes('TRIMMING')) return 'トリミング';
+  if (hotelStoreOf(category.id)) return 'ホテル';
+  if (isTrimmingCategory(category.id)) return 'トリミング';
   return 'その他';
 }
 
@@ -262,7 +269,7 @@ export function mapResponseToKarte(
     typeof res.invoice?.total === 'number' ? res.invoice.total : res.total;
 
   return {
-    category: mapCategory(res.category?.category),
+    category: mapCategory(res.category),
     categoryLabel: res.category?.name ?? '',
     categoryId:
       typeof res.category?.id === 'number' ? res.category.id : null,

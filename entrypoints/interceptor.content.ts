@@ -14,6 +14,8 @@ import {
   type CherieeScheduleResponse,
 } from '@/lib/types';
 import { jstToday, lastDayOfMonth } from '@/lib/jstDate';
+import { HOTEL_CATEGORY_IDS } from '@/lib/hotelStores';
+import { TRIMMING_CATEGORY_IDS } from '@/lib/trimmingCategories';
 import { SCHOOL_TENANT_ID, countSchoolVisits, remainingSchoolTickets, validSchoolOptions, type SchoolRequest, type SchoolResult } from '@/lib/schoolAttendance';
 
 /**
@@ -173,17 +175,17 @@ export default defineContentScript({
       return null;
     }
 
+    /** 一覧の1項目の予約ID（数値のみ）。読めなければ null。 */
+    function listItemId(item: unknown): string | null {
+      if (!item || typeof item !== 'object') return null;
+      const id = (item as Record<string, unknown>).id;
+      if (typeof id === 'number') return String(id);
+      return typeof id === 'string' && /^\d+$/.test(id) ? id : null;
+    }
+
     /** 一覧レスポンス本体から予約ID配列を抽出 */
     function extractListIds(data: unknown): string[] {
-      const ids: string[] = [];
-      for (const item of listArray(data) ?? []) {
-        if (item && typeof item === 'object') {
-          const id = (item as Record<string, unknown>).id;
-          if (typeof id === 'number') ids.push(String(id));
-          else if (typeof id === 'string' && /^\d+$/.test(id)) ids.push(id);
-        }
-      }
-      return ids;
+      return (listArray(data) ?? []).flatMap((item) => listItemId(item) ?? []);
     }
 
     /** 横取りした生テキスト/JSONをスタッフ名 / 予約詳細として処理 */
@@ -409,21 +411,21 @@ export default defineContentScript({
     }
 
     /**
-     * 1店舗・指定期間で /schedules/search を叩き、予約IDを返す。失敗時は null。
+     * 1店舗・指定期間で /schedules/search を叩き、一覧の予約を返す。失敗時は null。
      * 検索ボディ(template)の条件（カテゴリ/リソース/状態など）はそのまま使い、
      * 店舗(tenantId)と日付(start/end)だけを差し替える。
      * 月間の予約表は1ページ（500件）を超えうるため、新しいIDが出なくなるまで
      * ページを進める。
      */
-    async function searchIds(
+    async function searchSchedules(
       companyId: string,
       token: string,
       tenantId: string,
       range: { start: string; end: string },
       template: Record<string, unknown>,
-    ): Promise<string[] | null> {
+    ): Promise<Map<string, CherieeScheduleResponse> | null> {
       const size = 500;
-      const ids = new Set<string>();
+      const found = new Map<string, CherieeScheduleResponse>();
       try {
         for (let page = 1; page <= 100; page++) {
           const res = await origFetch(`${apiBase(companyId)}/schedules/search`, {
@@ -440,12 +442,47 @@ export default defineContentScript({
             }),
           });
           if (!res.ok) return null;
-          const pageIds = extractListIds(await res.json());
-          const previous = ids.size;
-          pageIds.forEach((id) => ids.add(id));
-          if (pageIds.length < size || ids.size === previous) break;
+          const items = listArray(await res.json()) ?? [];
+          const previous = found.size;
+          for (const item of items) {
+            const id = listItemId(item);
+            if (id) found.set(id, item as CherieeScheduleResponse);
+          }
+          if (items.length < size || found.size === previous) break;
         }
-        return [...ids];
+        return found;
+      } catch {
+        return null;
+      }
+    }
+
+    /**
+     * カレンダー画面と同じ検索（店舗単位・ページ分けなし）。1回のリクエストで期間内の
+     * 全予約が、カレンダー・ペット・飼い主・明細つきで返る。失敗時は null。
+     */
+    async function searchCalendar(
+      companyId: string,
+      token: string,
+      tenantId: string,
+      range: { start: string; end: string },
+    ): Promise<Map<string, CherieeScheduleResponse> | null> {
+      try {
+        const res = await origFetch(
+          `${apiBase(companyId)}/tenants/${tenantId}/schedules/search`,
+          {
+            method: 'POST',
+            headers: apiHeaders(token),
+            body: JSON.stringify({ tenantId, start: range.start, end: range.end }),
+          },
+        );
+        const items = res.ok ? listArray(await res.json()) : null;
+        if (!items) return null;
+        const found = new Map<string, CherieeScheduleResponse>();
+        for (const item of items) {
+          const id = listItemId(item);
+          if (id) found.set(id, item as CherieeScheduleResponse);
+        }
+        return found;
       } catch {
         return null;
       }
@@ -469,8 +506,8 @@ export default defineContentScript({
     ): Promise<TenantCount[]> {
       const results: TenantCount[] = [];
       for (const t of TENANTS) {
-        const ids = await searchIds(companyId, token, t.id, range, lastSearchBody ?? {});
-        results.push({ name: t.name, count: ids ? ids.length : null });
+        const found = await searchSchedules(companyId, token, t.id, range, lastSearchBody ?? {});
+        results.push({ name: t.name, count: found ? found.size : null });
       }
       return results;
     }
@@ -545,8 +582,8 @@ export default defineContentScript({
     }
 
     /* ───────── 「全て印刷」用: 全店舗・対象期間の予約IDを集める ─────────
-     * 現在の絞り込みは使わず、表示中の期間で全店舗を検索する。カテゴリの
-     * ペットホテル絞り込みは ISOLATED 側が詳細の category で判定する。 */
+     * 対象期間・全店舗を、対象のカレンダー（ホテル／トリミング）に絞って検索する。
+     * 最終的な絞り込みは ISOLATED 側でも category で確かめる。 */
     function postPrintIds(
       ids: string[],
       rest: Omit<PrintIdsMessage, 'source' | 'type' | 'ids'> = {},
@@ -596,12 +633,43 @@ export default defineContentScript({
       const template =
         requestedDate || requestedMonth ? {} : (lastSearchBody ?? {});
       console.info('[cheriee-karte] 印刷 検索テンプレート', template);
-      const ids = new Set<string>();
+      // 対象のカレンダー（categoryId）ごとに検索し、他のカレンダーの予約を取得しない。
+      // 画面でカテゴリを絞り込んでいる場合は、その絞り込みをそのまま使う。
+      const categoryIds =
+        output === 'trimming-table' ? TRIMMING_CATEGORY_IDS : HOTEL_CATEGORY_IDS;
+      const searches =
+        template.categoryId != null
+          ? [template]
+          : categoryIds.map((id) => ({ ...template, categoryId: String(id) }));
+      const schedules = new Map<string, CherieeScheduleResponse>();
+      const keep = (found: Map<string, CherieeScheduleResponse> | null): void => {
+        for (const [id, schedule] of found ?? []) {
+          // 対象のカレンダーだけ残す（IDが読めない予約は ISOLATED 側の判定に任せる）。
+          const categoryId = schedule.category?.id ?? schedule.categoryId;
+          if (typeof categoryId !== 'number' || categoryIds.includes(categoryId)) {
+            schedules.set(id, schedule);
+          }
+        }
+      };
+      // 日付・月の指定時は、カレンダー画面と同じ検索を店舗ごとに1回だけ使う。
+      // 使えなかった店舗と、画面の絞り込みを引き継ぐ場合は、カレンダー別に検索する。
+      const viaCalendar = !!(requestedDate || requestedMonth);
+      let complete = viaCalendar;
       for (const t of TENANTS) {
-        // 1店舗失敗しても続行
-        const found = await searchIds(companyId, token, t.id, sel, template);
-        for (const id of found ?? []) ids.add(id);
+        const all = viaCalendar
+          ? await searchCalendar(companyId, token, t.id, sel)
+          : null;
+        if (all) {
+          keep(all);
+          continue;
+        }
+        complete = false;
+        for (const search of searches) {
+          // 1店舗・1カレンダー失敗しても続行
+          keep(await searchSchedules(companyId, token, t.id, sel, search));
+        }
       }
+      const ids = new Set(schedules.keys());
       console.info(
         `[cheriee-karte] 印刷対象収集: 全${TENANTS.length}店舗 ${ids.size}件（期間 ${sel.start}..${sel.end}）`,
       );
@@ -611,6 +679,11 @@ export default defineContentScript({
         targetStartDate: requestedDate,
         targetMonth: requestedMonth,
         output,
+        // 月間の予約表は一覧の項目だけで作れるので、詳細を取り直さない。ホテルの
+        // 予約表は明細と顧客メモも使うため、それが載るカレンダー検索で揃ったときだけ。
+        ...(output === 'trimming-table' || (output === 'reservation-table' && complete)
+          ? { schedules: [...schedules.values()], companyId }
+          : {}),
       });
     }
 

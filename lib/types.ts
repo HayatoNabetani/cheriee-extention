@@ -39,7 +39,7 @@ export interface CherieeAnimal {
 export interface CherieeCategory {
   /** カテゴリID（例 本店ペットホテル=43275 / 二子玉ペットホテル=54245） */
   id?: number;
-  /** 例 "PET_HOTEL" / "GROOMING" 等 */
+  /** 例 "PET_HOTEL" / "PET_SALON" 等。用途の違うカレンダーも混ざるため判定には id を使う */
   category?: string;
   /** 表示名（例 "本店ペットホテル"） */
   name?: string;
@@ -204,6 +204,13 @@ export interface PrintIdsMessage extends KarteMessage<'print-ids'> {
   /** 予約表の対象月（JST, YYYY-MM） */
   targetMonth?: string;
   output?: PrintOutput;
+  /**
+   * 一覧（検索API）の予約そのもの。月間の予約表は一覧の項目だけで作れるため、
+   * 指定時はこれを使い、詳細の再取得を省く。
+   */
+  schedules?: CherieeScheduleResponse[];
+  /** schedules の会社ID（担当者名の解決に使う） */
+  companyId?: string;
 }
 
 export function isPrintIdsMessage(value: unknown): value is PrintIdsMessage {

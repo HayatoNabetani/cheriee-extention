@@ -85,33 +85,18 @@ export function withoutParentheses(name: string): string {
   return result.trim();
 }
 
-/** 月間の「ホテル予約表と送迎」。schedules は本店・二子玉のホテル予約。 */
-export function renderReservationTable(
-  month: string,
-  schedules: CherieeScheduleResponse[],
-): string {
-  const [year, monthNumber] = month.split('-').map(Number);
-  const printedAt = new Date();
-  const rows = schedules
-    .slice()
-    .sort(
-      (a, b) =>
-        (a.startedAt ?? '').localeCompare(b.startedAt ?? '') ||
-        storeLabelOf(a).localeCompare(storeLabelOf(b)) ||
-        (a.animal?.name ?? '').localeCompare(b.animal?.name ?? ''),
-    )
-    .map((schedule) => {
-      const animal = schedule.animal;
-      const name = withoutParentheses(animal?.name ?? '');
-      const breed = animal?.breed ?? '';
-      const sex = animal?.sex === 'MALE' ? '♂' : animal?.sex === 'FEMALE' ? '♀' : '';
-      const age = calcAge(animal?.birthday, printedAt);
-      const owner = animal?.customer?.lastName ?? '';
-      const canceled = isCanceled(schedule.status);
-      const store = hotelStoreOf(schedule.category?.id);
-      const storeClass = store ? `store-${store.key}` : '';
-      const notes = notesOf(schedule);
-      return `<tr class="${canceled ? 'canceled' : ''}">
+function renderRow(schedule: CherieeScheduleResponse, printedAt: Date): string {
+  const animal = schedule.animal;
+  const name = withoutParentheses(animal?.name ?? '');
+  const breed = animal?.breed ?? '';
+  const sex = animal?.sex === 'MALE' ? '♂' : animal?.sex === 'FEMALE' ? '♀' : '';
+  const age = calcAge(animal?.birthday, printedAt);
+  const owner = animal?.customer?.lastName ?? '';
+  const canceled = isCanceled(schedule.status);
+  const store = hotelStoreOf(schedule.category?.id);
+  const storeClass = store ? `store-${store.key}` : '';
+  const notes = notesOf(schedule);
+  return `<tr class="${canceled ? 'canceled' : ''}">
         <td class="name ${storeClass}">${esc(name)}${canceled ? '<span class="tag">キャンセル</span>' : ''}</td>
         <td class="breed">${esc(breed)}</td>
         <td class="sex">${esc(sex)}</td>
@@ -124,19 +109,64 @@ export function renderReservationTable(
         <td class="notes">${esc(notes)}</td>
         <td class="room"></td>
       </tr>`;
+}
+
+/**
+ * 月間の「ホテル予約表と送迎」。schedules は本店・二子玉のホテル予約。
+ * 店舗ごとに表を分け（本店→二子玉）、店舗が変わるところで改ページする。
+ */
+export function renderReservationTable(
+  month: string,
+  schedules: CherieeScheduleResponse[],
+): string {
+  const [year, monthNumber] = month.split('-').map(Number);
+  const heading = `${year}年${monthNumber}月　ホテル予約表と送迎`;
+  const printedAt = new Date();
+  const storeOrder = ['honten', 'futako', ''];
+  const groups = new Map<string, CherieeScheduleResponse[]>();
+  for (const schedule of schedules) {
+    const key = hotelStoreOf(schedule.category?.id)?.key ?? '';
+    groups.set(key, [...(groups.get(key) ?? []), schedule]);
+  }
+  const sections = [...groups.entries()]
+    .sort(([a], [b]) => storeOrder.indexOf(a) - storeOrder.indexOf(b))
+    .map(([key, group]) => {
+      const rows = group
+        .slice()
+        .sort(
+          (a, b) =>
+            (a.startedAt ?? '').localeCompare(b.startedAt ?? '') ||
+            (a.animal?.name ?? '').localeCompare(b.animal?.name ?? ''),
+        )
+        .map((schedule) => renderRow(schedule, printedAt))
+        .join('');
+      const label = storeLabelOf(group[0]!);
+      return `<section>
+<h1>${heading}</h1>
+<div class="meta">${label ? `<span class="legend ${key ? `store-${key}` : ''}">${esc(label)}</span>` : ''}<span>全${group.length}件</span></div>
+<table>
+<colgroup>
+  <col style="width:12%"><col style="width:10%"><col style="width:5%"><col style="width:5.5%"><col style="width:9%">
+  <col style="width:8.5%"><col style="width:8.5%"><col style="width:8.5%"><col style="width:8.5%">
+  <col style="width:17.5%"><col style="width:7%">
+</colgroup>
+<thead><tr><th>犬名</th><th>犬種</th><th>性別</th><th>年齢</th><th>飼い主<br>（姓）</th><th>IN日</th><th>IN<br>時間</th><th>OUT日</th><th>OUT<br>時間</th><th>送迎・備考</th><th>部屋<br>番号</th></tr></thead>
+<tbody>${rows}</tbody></table>
+</section>`;
     })
-    .join('');
+    .join('\n');
 
   return `<!doctype html>
-<html lang="ja"><head><meta charset="utf-8"><title>${year}年${monthNumber}月 ホテル予約表と送迎</title>
+<html lang="ja"><head><meta charset="utf-8"><title>${esc(heading)}</title>
 <style>
 @page { size: A4 portrait; margin: 12mm; }
 * { box-sizing: border-box; -webkit-print-color-adjust: exact; print-color-adjust: exact; }
 html { margin: 0; padding: 0; }
 body { width: auto; max-width: 186mm; margin: 0; padding: 0; color: #111; font-family: Meiryo, "Hiragino Kaku Gothic ProN", "Yu Gothic", sans-serif; line-height: 1.4; }
+section + section { break-before: page; }
 h1 { margin: 0 0 8px; text-align: center; font-size: 22px; }
 .meta { display: flex; align-items: center; justify-content: flex-end; gap: 10px; margin-bottom: 6px; font-size: 13px; }
-.legend { display: inline-block; padding: 2px 8px; border: 1px solid #aaa; border-radius: 3px; }
+.legend { display: inline-block; padding: 2px 8px; border: 1px solid #aaa; border-radius: 3px; font-weight: 700; }
 .store-honten { background-color: #cfe2f3 !important; }
 .store-futako { background-color: #f4cccc !important; }
 table { width: 100%; border-collapse: collapse; table-layout: fixed; font-size: 10.5pt; }
@@ -154,14 +184,6 @@ tr { break-inside: avoid; page-break-inside: avoid; } tr.canceled { color: #777;
 .tag { display: inline-block; margin-left: 4px; padding: 1px 4px; border: 1px solid #999; border-radius: 3px; font-size: 10px; }
 thead { display: table-header-group; }
 </style></head><body>
-<h1>${year}年${monthNumber}月　ホテル予約表と送迎</h1>
-<div class="meta"><span class="legend store-honten">本店</span><span class="legend store-futako">二子玉</span><span>全${schedules.length}件</span></div>
-<table>
-<colgroup>
-  <col style="width:12%"><col style="width:10%"><col style="width:5%"><col style="width:5.5%"><col style="width:9%">
-  <col style="width:8.5%"><col style="width:8.5%"><col style="width:8.5%"><col style="width:8.5%">
-  <col style="width:17.5%"><col style="width:7%">
-</colgroup>
-<thead><tr><th>犬名</th><th>犬種</th><th>性別</th><th>年齢</th><th>飼い主<br>（姓）</th><th>IN日</th><th>IN<br>時間</th><th>OUT日</th><th>OUT<br>時間</th><th>送迎・備考</th><th>部屋<br>番号</th></tr></thead>
-<tbody>${rows}</tbody></table></body></html>`;
+${sections}
+</body></html>`;
 }

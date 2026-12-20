@@ -1,5 +1,6 @@
 import { esc } from './renderKarte';
 import { jstParts, withoutParentheses } from './renderReservationTable';
+import { isTrimmingCategory } from './trimmingCategories';
 import type { CherieeScheduleResponse } from './types';
 
 export interface TrimmingRow {
@@ -8,9 +9,9 @@ export interface TrimmingRow {
   staff: string;
 }
 
-/** トリミングの予約か（カレンダーの種別で判定）。 */
+/** トリミングサロンの予約か。 */
 export function isTrimmingSchedule(schedule: CherieeScheduleResponse): boolean {
-  return /GROOMING|TRIMMING/i.test(schedule.category?.category ?? '');
+  return isTrimmingCategory(schedule.category?.id);
 }
 
 function renderRow({ schedule, staff }: TrimmingRow): string {
@@ -22,7 +23,7 @@ function renderRow({ schedule, staff }: TrimmingRow): string {
   const sex = animal?.sex === 'MALE' ? '♂' : animal?.sex === 'FEMALE' ? '♀' : '';
   const start = jstParts(schedule.startedAt);
   const date = start
-    ? `<span class="date-day">${start.month}/${start.day}(${esc(start.weekday)})</span><span class="date-time">${esc(start.time)}</span>`
+    ? `${start.month}/${start.day}(${esc(start.weekday)}) <span class="date-time">${esc(start.time)}</span>`
     : '';
   return `<tr>
         <td class="name">${esc(name)}</td>
@@ -63,7 +64,7 @@ export function renderTrimmingTable(month: string, rows: TrimmingRow[]): string 
 <div class="meta">${label ? `<span class="store">${esc(label)}</span>` : ''}<span>全${group.length}件</span></div>
 <table>
 <colgroup>
-  <col style="width:22%"><col style="width:6%"><col style="width:17%"><col style="width:13%"><col style="width:12%"><col style="width:30%">
+  <col style="width:20%"><col style="width:6%"><col style="width:17%"><col style="width:19%"><col style="width:12%"><col style="width:26%">
 </colgroup>
 <thead><tr><th>名前</th><th>性別</th><th>犬種</th><th>予約日</th><th>担当者</th><th>コメント</th></tr></thead>
 <tbody>${body}</tbody></table>
@@ -89,8 +90,7 @@ td { height: 14mm; }
 td.name { font-weight: 600; }
 td.name, td.breed, td.staff { overflow-wrap: anywhere; }
 td.sex, td.date, td.staff { text-align: center; }
-td.date { font-weight: 700; }
-.date-day, .date-time { display: block; white-space: nowrap; }
+td.date { font-weight: 700; white-space: nowrap; }
 .date-time { font-family: Arial, sans-serif; font-size: 12pt; font-variant-numeric: tabular-nums; }
 tr { break-inside: avoid; page-break-inside: avoid; }
 thead { display: table-header-group; }

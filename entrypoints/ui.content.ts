@@ -9,6 +9,8 @@ import {
   type FetchRequestMessage,
   type TodayCountsRequestMessage,
   type GatherPrintRequestMessage,
+  type PrintIdsMessage,
+  type CherieeScheduleResponse,
   type PrintOutput,
   type CountGroup,
   KARTE_MESSAGE_SOURCE,
@@ -185,13 +187,7 @@ export default defineContentScript({
         return;
       }
       if (isPrintIdsMessage(data)) {
-        onPrintIdsGathered(
-          data.ids,
-          data.reason,
-          data.targetStartDate,
-          data.targetMonth,
-          data.output,
-        );
+        onPrintIdsGathered(data);
         return;
       }
       if (isFetchDoneMessage(data)) {
@@ -467,15 +463,15 @@ export default defineContentScript({
     }
 
     /** MAIN から全店舗・期間のIDが返ってきた → 詳細取得を開始 */
-    function onPrintIdsGathered(
-      ids: string[],
-      reason?: 'no-token' | 'no-range',
-      targetStartDate?: string,
-      targetMonth?: string,
-      output: PrintOutput = 'karte',
-    ): void {
+    function onPrintIdsGathered(message: PrintIdsMessage): void {
+      const { ids, reason, targetStartDate, targetMonth, output = 'karte' } = message;
       if (!gathering) return;
       gathering = false;
+      if (message.schedules && targetMonth && !reason) {
+        hideFetchProgress();
+        printMonthlyTable(output, targetMonth, message.schedules, message.companyId);
+        return;
+      }
       const problem =
         reason === 'no-token'
           ? '認証情報を取得できませんでした。\n一覧を再読み込みしてから、もう一度お試しください。'
@@ -511,6 +507,56 @@ export default defineContentScript({
       );
     }
 
+    /** 一覧（検索API）の予約をカルテ項目へ。担当者名の解決に会社IDを使う。 */
+    function mapListedKarte(schedule: CherieeScheduleResponse, companyId?: string): Karte {
+      return mapCapturedKarte({
+        source: KARTE_MESSAGE_SOURCE,
+        type: 'schedule-response',
+        scheduleId: String(schedule.id ?? ''),
+        data: schedule,
+        url: companyId
+          ? `https://api.cheriee.jp/v2/companies/${companyId}/schedules/${schedule.id}`
+          : undefined,
+      });
+    }
+
+    /**
+     * 月間の予約表（ホテル／トリミング）を、一覧（検索API）の項目だけで作る。
+     * 詳細は取得しない。対象のカレンダー（カテゴリID）で、対象月に始まる予約だけに
+     * 絞り、キャンセルは除く。
+     */
+    function printMonthlyTable(
+      output: PrintOutput,
+      targetMonth: string,
+      schedules: CherieeScheduleResponse[],
+      companyId?: string,
+    ): void {
+      const trimming = output === 'trimming-table';
+      const rows = schedules.flatMap((schedule) => {
+        const wanted = trimming
+          ? isTrimmingSchedule(schedule)
+          : !!hotelStoreOf(schedule.category?.id);
+        if (!wanted || !jstDateOf(schedule.startedAt)?.startsWith(targetMonth)) {
+          return [];
+        }
+        const karte = mapListedKarte(schedule, companyId);
+        return karte.canceled ? [] : [{ schedule, staff: karte.staff }];
+      });
+      if (rows.length === 0) {
+        alert(
+          trimming
+            ? '対象月のトリミング予約が見つかりませんでした。'
+            : '対象月にチェックインするペットホテル予約が見つかりませんでした。',
+        );
+        return;
+      }
+      printHtml(
+        trimming
+          ? renderTrimmingTable(targetMonth, rows)
+          : renderReservationTable(targetMonth, rows.map((row) => row.schedule)),
+      );
+    }
+
     function finishPrintAll(errors: number, reason?: 'no-token'): void {
       if (!pendingFetch) return;
       const { wanted, received, targetStartDate, targetMonth, output } = pendingFetch;
@@ -531,27 +577,6 @@ export default defineContentScript({
       }
       if (errors > 0) {
         console.warn(`[cheriee-karte] 再取得に ${errors} 件失敗しました`);
-      }
-      if (output === 'trimming-table' && targetMonth) {
-        // トリミングのカレンダーで、対象月に始まる予約だけに絞る。キャンセルは除く。
-        const rows = wanted.flatMap((id) => {
-          const captured = cache.get(id);
-          if (
-            !captured ||
-            !isTrimmingSchedule(captured.data) ||
-            !jstDateOf(captured.data.startedAt)?.startsWith(targetMonth)
-          ) {
-            return [];
-          }
-          const karte = mapCapturedKarte(captured);
-          return karte.canceled ? [] : [{ schedule: captured.data, staff: karte.staff }];
-        });
-        if (rows.length === 0) {
-          alert('対象月のトリミング予約が見つかりませんでした。');
-          return;
-        }
-        printHtml(renderTrimmingTable(targetMonth, rows));
-        return;
       }
       // 本店・二子玉のペットホテル（カテゴリID）の予約だけに絞る。予約表はキャンセルを除く。
       // 日付指定時は、検索APIが「その日に滞在中」の予約も返すため、startedAt の

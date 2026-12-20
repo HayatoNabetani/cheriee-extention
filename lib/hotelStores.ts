@@ -14,6 +14,9 @@ const HOTEL_STORES: Readonly<Record<number, HotelStore>> = {
   54245: { key: 'futako', label: '二子玉ペットホテル' },
 };
 
+/** ホテル印刷の対象カレンダーID。検索APIの絞り込みに使う。 */
+export const HOTEL_CATEGORY_IDS: readonly number[] = Object.keys(HOTEL_STORES).map(Number);
+
 export function hotelStoreOf(
   categoryId: number | null | undefined,
 ): HotelStore | undefined {

@@ -2,7 +2,7 @@
   "name": "cheriee-karte-print",
   "description": "シェリー予約詳細を自店「ご予約カルテ」フォーマットで印刷するChrome拡張",
   "private": true,
-  "version": "0.7.0",
+  "version": "0.7.1",
   "type": "module",
   "scripts": {
     "dev": "wxt",
@@ -14,6 +14,7 @@
     "test:school": "node --test tests/schoolAttendance.test.mjs",
     "test:hotel": "node --test tests/mergeFamilyKartes.test.mjs",
     "test:trimming": "node --test tests/renderTrimmingTable.test.mjs",
+    "test:karte": "node --test tests/mapResponseToKarte.test.mjs",
     "postinstall": "wxt prepare"
   },
   "devDependencies": {
